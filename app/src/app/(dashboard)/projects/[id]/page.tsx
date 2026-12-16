@@ -1,0 +1,25 @@
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { ArrowLeft } from "lucide-react";
+import { createClient } from "@/lib/supabase/server";
+import { ProjectDetail } from "@/components/project-detail";
+
+export default async function ProjectPage({ params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params;
+  if (!/^[0-9a-f-]{36}$/i.test(id)) notFound();
+  const supabase = await createClient();
+  const [project, files, events] = await Promise.all([
+    supabase.from("projects").select("*").eq("id", id).maybeSingle(),
+    supabase.from("project_files").select("*").eq("project_id", id).order("created_at", { ascending: false }),
+    supabase.from("project_events").select("*").eq("project_id", id).order("created_at", { ascending: false }).limit(50),
+  ]);
+  if (!project.data) notFound();
+  return (
+    <>
+      <Link href="/projects" className="mb-4 inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
+        <ArrowLeft className="size-4" /> Projects
+      </Link>
+      <ProjectDetail project={project.data} files={files.data ?? []} events={events.data ?? []} />
+    </>
+  );
+}
