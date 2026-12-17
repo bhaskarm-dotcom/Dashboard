@@ -24,7 +24,7 @@ Rule: a phase is "done" only when its tests pass and the work is committed. Tick
 - [x] Committed
 
 ## Phase 3 — Skill engine
-- [ ] Safe `.skill` import, versioning, agent/template/reference/tool browser
+- [x] Skill is bundled with the app (users never import skills): `lib/server/skill.ts` loads `skills/original/*.skill` through a safe in-memory parser; `/agents` shows the 9 agents, their instructions and assigned models
 - [ ] Redis + BullMQ, agent worker, orchestrator state machine from SKILL.md §4
 - [ ] Gates, checkpoints, pause/resume/cancel/retry, run logs
 - [ ] Needs: Redis available (local `brew install redis` or hosted)

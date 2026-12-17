@@ -41,7 +41,7 @@ Auth itself uses Supabase Auth (`signInWithPassword`, `signUp`, `signOut`) via t
 
 | Phase | Routes |
 |---|---|
-| 3 | `POST /api/skills` (ZIP import), `GET /api/skills`, `POST /api/skills/:id/activate`; `POST /api/projects/:id/runs` (start stage), `POST /api/runs/:id/{pause,resume,cancel,retry}`, `GET /api/runs/:id/events` (SSE/Realtime), `POST /api/projects/:id/gates/:gate` |
+| 3 | `POST /api/projects/:id/runs` (start stage), `POST /api/runs/:id/{pause,resume,cancel,retry}`, `GET /api/runs/:id/events` (SSE/Realtime), `POST /api/projects/:id/gates/:gate` |
 | 4 | `POST /api/projects/:id/extract`, `GET /api/projects/:id/design`, `PUT /api/projects/:id/tokens` |
 | 5 | `POST/GET /api/wordpress/connections`, `POST …/:id/test`, `GET …/:id/status`, `POST /api/projects/:id/build` (dry-run default), `POST /api/projects/:id/publish` (requires approval) |
 | 6 | `POST /api/projects/:id/qa`, `GET /api/projects/:id/qa/issues`, `PATCH /api/qa/issues/:id` |
