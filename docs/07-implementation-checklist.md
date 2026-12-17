@@ -19,7 +19,8 @@ Rule: a phase is "done" only when its tests pass and the work is committed. Tick
 - [x] Default / per-agent / fallback model, temperature, max tokens, timeout, retry (`chat()` in `lib/server/openrouter.ts`)
 - [x] Usage + cost tracking per call (metadata only: no prompts, responses or keys stored)
 - [x] Unit tests (crypto, retry/fallback, catalogue mapping) + RLS/API integration tests
-- [ ] Not yet verified: saving a real key and a real model call (needs your key + `APP_ENCRYPTION_KEY` in `app/.env.local`); Settings UI in a real browser
+- [x] Verified live: key save + test connection, real model call through the default model, usage row logged (cost, tokens)
+- [ ] Not yet verified: fallback and retry against real OpenRouter failures (unit-tested only); Settings UI beyond manual use
 - [x] Committed
 
 ## Phase 3 — Skill engine

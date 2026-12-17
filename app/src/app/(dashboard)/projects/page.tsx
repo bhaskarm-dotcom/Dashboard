@@ -22,10 +22,10 @@ export default async function ProjectsPage({ searchParams }: { searchParams: Pro
         description={archived ? "Archived projects." : "All conversion projects."}
         actions={
           <div className="flex gap-2">
-            <Button variant="outline" render={<Link href={archived ? "/projects" : "/projects?archived=1"} />}>
+            <Button variant="outline" nativeButton={false} render={<Link href={archived ? "/projects" : "/projects?archived=1"} />}>
               {archived ? "Show active" : "Show archived"}
             </Button>
-            <Button render={<Link href="/new" />}>New conversion</Button>
+            <Button nativeButton={false} render={<Link href="/new" />}>New conversion</Button>
           </div>
         }
       />

@@ -40,7 +40,7 @@ export default async function DashboardPage() {
       <PageHeader
         title="Dashboard"
         description="Live figures from your projects."
-        actions={<Button render={<Link href="/new" />}>New conversion</Button>}
+        actions={<Button nativeButton={false} render={<Link href="/new" />}>New conversion</Button>}
       />
       {stats.error && (
         <p role="alert" className="mb-4 text-sm text-destructive">Could not load statistics. Try refreshing the page.</p>
