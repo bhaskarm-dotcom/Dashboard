@@ -15,10 +15,12 @@ Rule: a phase is "done" only when its tests pass and the work is committed. Tick
 - [x] Committed
 
 ## Phase 2 — OpenRouter
-- [ ] Encrypted key storage, test connection, dynamic model catalogue + capability flags
-- [ ] Default / per-agent / fallback model, params, timeout, retry
-- [ ] Usage + cost tracking, response logs without secrets
-- [ ] Needs from you: an OpenRouter API key (never pasted into chat; entered in Settings)
+- [x] Encrypted key storage (AES-256-GCM, owner-bound), write-only in UI, test connection, dynamic model catalogue + capability flags
+- [x] Default / per-agent / fallback model, temperature, max tokens, timeout, retry (`chat()` in `lib/server/openrouter.ts`)
+- [x] Usage + cost tracking per call (metadata only: no prompts, responses or keys stored)
+- [x] Unit tests (crypto, retry/fallback, catalogue mapping) + RLS/API integration tests
+- [ ] Not yet verified: saving a real key and a real model call (needs your key + `APP_ENCRYPTION_KEY` in `app/.env.local`); Settings UI in a real browser
+- [x] Committed
 
 ## Phase 3 — Skill engine
 - [ ] Safe `.skill` import, versioning, agent/template/reference/tool browser

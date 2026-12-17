@@ -24,11 +24,23 @@ authenticates → validates body/query with Zod → runs the DB call with the **
 Auth itself uses Supabase Auth (`signInWithPassword`, `signUp`, `signOut`) via the server client; pages
 `/login`, `/signup`; middleware refreshes the session and redirects unauthenticated users.
 
+## Phase 2 — implemented
+
+| Method | Path | Body | Result |
+|---|---|---|---|
+| GET | `/api/settings/ai` | | `{ configured, last4, updated_at, configs[] }` (key never returned) |
+| PUT | `/api/settings/ai` | `{ api_key }` | verifies the key with OpenRouter, then stores it encrypted |
+| DELETE | `/api/settings/ai` | | removes the key |
+| POST | `/api/settings/ai/test` | | tests the saved key (`label`, `usage`, `limit`) |
+| GET | `/api/ai/models` | | live catalogue with `tools / structured_outputs / vision / reasoning` flags (10 min cache) |
+| PUT | `/api/ai/agents/:agent/model` | `{ model, fallback_model?, temperature?, max_tokens?, timeout_ms?, max_retries? }` | `:agent` is `default` or an agent key; models are checked against the catalogue |
+| DELETE | `/api/ai/agents/:agent/model` | | reset an agent to the default |
+| GET | `/api/ai/usage` | | per-model summary + last 50 calls |
+
 ## Planned (contract only, not built yet)
 
 | Phase | Routes |
 |---|---|
-| 2 | `GET/PUT /api/settings/ai` (key write-only), `POST /api/settings/ai/test`, `GET /api/ai/models`, `PUT /api/ai/agents/:agent/model`, `GET /api/ai/usage` |
 | 3 | `POST /api/skills` (ZIP import), `GET /api/skills`, `POST /api/skills/:id/activate`; `POST /api/projects/:id/runs` (start stage), `POST /api/runs/:id/{pause,resume,cancel,retry}`, `GET /api/runs/:id/events` (SSE/Realtime), `POST /api/projects/:id/gates/:gate` |
 | 4 | `POST /api/projects/:id/extract`, `GET /api/projects/:id/design`, `PUT /api/projects/:id/tokens` |
 | 5 | `POST/GET /api/wordpress/connections`, `POST …/:id/test`, `GET …/:id/status`, `POST /api/projects/:id/build` (dry-run default), `POST /api/projects/:id/publish` (requires approval) |

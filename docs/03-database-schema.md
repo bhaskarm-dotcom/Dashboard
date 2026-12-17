@@ -15,11 +15,19 @@ Every table has RLS enabled; policies use `(select auth.uid())`. Secrets are nev
 | `project_stats` (view) | Dashboard counts | `security_invoker`, so each user sees only their own rows |
 | Storage bucket `project-files` | Private; 50 MB limit; png/jpeg/webp/pdf/zip/octet-stream | policies: first path folder = caller's uid |
 
+## Phase 2 — implemented (migration `20261217000001`)
+
+| Table | Purpose | Notes |
+|---|---|---|
+| `provider_secrets` | OpenRouter key | App-level AES-256-GCM (`APP_ENCRYPTION_KEY`, AAD = `owner:provider`). `ciphertext` has no SELECT grant for any browser role; the server reads it via `get_provider_secret()` (security definer, own row only). The ciphertext is useless without the server key. |
+| `model_configurations` | default + per-agent model | scope check-constrained to `default` + the 9 agent keys; bounded temperature/tokens/timeout/retries |
+| `model_usage` | one row per model call | append-only for users; tokens, cost, latency, attempts, fallback flag, error code only |
+| `model_usage_summary` (view) | per-model totals | `security_invoker` |
+
 ## Later phases (created by their own migrations, not before)
 
 | Phase | Tables |
 |---|---|
-| 2 OpenRouter | `model_configurations` (default + per-agent model, fallback, params), `model_usage` (tokens, est. cost, per run), `provider_secrets` (OpenRouter key, **encrypted** with pgsodium/Vault or app-level AES-GCM; never selectable by the browser role) |
 | 3 Skill engine | `skill_packages` (original ZIP ref + sha256), `skill_versions` (extracted file manifest, status), `agents`, `agent_runs`, `agent_logs`, `agent_checkpoints`, `approvals` (gate decisions, Q-NN answers, CB-NN decisions), `registered_tools` (admin-approved) |
 | 4 Design | `design_pages`, `design_sections`, `design_components`, `design_tokens`, `design_assets` (+ normalised JSON in Storage) |
 | 5 WordPress | `wordpress_connections` (URL, HMAC secret + app password **encrypted**), `wordpress_backups`, `elementor_documents` |

@@ -228,3 +228,96 @@ describe("pages", () => {
     expect(r.headers.get("x-frame-options")).toBe("DENY");
   });
 });
+
+describe("Phase 2: AI settings RLS", () => {
+  it("A can store a secret row but can never select its ciphertext", async () => {
+    const up = await A.sb.from("provider_secrets").insert({ owner_id: A.id, provider: "openrouter", ciphertext: "v1.test", last4: "abcd" });
+    expect(up.error).toBeNull();
+    cleanup.push(async () => { await A.sb.from("provider_secrets").delete().eq("provider", "openrouter"); });
+    expect((await A.sb.from("provider_secrets").select("ciphertext")).error).not.toBeNull();
+    expect((await A.sb.from("provider_secrets").select("last4")).data).toEqual([{ last4: "abcd" }]);
+    expect((await A.sb.from("provider_secrets").select("*")).error).not.toBeNull();
+    const rep = await A.sb.from("provider_secrets").update({ ciphertext: "v1.test", last4: "abcd" }).eq("provider", "openrouter").select("provider");
+    expect(rep.data).toEqual([{ provider: "openrouter" }]); // key replacement path used by PUT /api/settings/ai
+  });
+  it("B cannot see, overwrite or fetch A's secret", async () => {
+    expect((await B.sb.from("provider_secrets").select("last4")).data).toEqual([]);
+    expect((await B.sb.rpc("get_provider_secret", { p_provider: "openrouter" })).data).toBeNull();
+    expect((await B.sb.from("provider_secrets").insert({ owner_id: A.id, provider: "openrouter", ciphertext: "evil", last4: "evil" })).error).not.toBeNull();
+    expect((await B.sb.from("provider_secrets").update({ ciphertext: "evil" }).eq("provider", "openrouter").select("provider")).data ?? []).toEqual([]);
+    expect((await A.sb.rpc("get_provider_secret", { p_provider: "openrouter" })).data).toBe("v1.test");
+  });
+  it("anonymous callers cannot call get_provider_secret", async () => {
+    const anon = createClient(URL_, KEY, { auth: { persistSession: false } });
+    expect((await anon.rpc("get_provider_secret", { p_provider: "openrouter" })).error).not.toBeNull();
+  });
+  it("model_configurations and model_usage are owner-only and bounded", async () => {
+    expect((await A.sb.from("model_configurations").upsert({ owner_id: A.id, scope: "default", model: "a/b" }, { onConflict: "owner_id,scope" })).error).toBeNull();
+    cleanup.push(async () => { await A.sb.from("model_configurations").delete().eq("owner_id", A.id); });
+    expect((await B.sb.from("model_configurations").select("*")).data).toEqual([]);
+    expect((await A.sb.from("model_configurations").insert({ owner_id: A.id, scope: "bogus", model: "a/b" })).error).not.toBeNull();
+    expect((await A.sb.from("model_configurations").upsert({ owner_id: A.id, scope: "page_build", model: "a/b", temperature: 9 })).error).not.toBeNull();
+    expect((await A.sb.from("model_usage").insert({ agent: "page_build", model: "a/b", status: "ok", cost_usd: 0.5 })).error).toBeNull();
+    cleanup.push(async () => { /* usage is append-only for users; rows are removed with the test user's cascade */ });
+    expect((await B.sb.from("model_usage").select("*")).data).toEqual([]);
+    expect((await B.sb.from("model_usage_summary").select("*")).data).toEqual([]);
+    expect((await A.sb.from("model_usage").update({ cost_usd: 0 }).eq("owner_id", A.id).select()).data ?? []).toEqual([]);
+    expect((await A.sb.from("model_usage").delete().eq("owner_id", A.id).select()).data ?? []).toEqual([]);
+  });
+});
+
+describe("Phase 2: AI API routes", () => {
+  it("require auth and same-origin", async () => {
+    for (const [m, p] of [["GET", "/api/settings/ai"], ["GET", "/api/ai/models"], ["GET", "/api/ai/usage"], ["POST", "/api/settings/ai/test"]] as const)
+      expect((await call(null, m, p)).status, p).toBe(401);
+    expect((await call(A, "PUT", "/api/settings/ai", { api_key: "sk-or-v1-abcdefghijklmnop1234" }, { origin: false })).status).toBe(403);
+  });
+  it("never returns the secret and validates key shape", async () => {
+    const r = await call(A, "GET", "/api/settings/ai");
+    expect(r.status).toBe(200);
+    expect(JSON.stringify(r.json)).not.toContain("v1.test");
+    expect(r.json.data).toMatchObject({ configured: true, last4: "abcd" });
+    expect((await call(A, "PUT", "/api/settings/ai", { api_key: "nope" })).status).toBe(422);
+  });
+  it("rejects a key OpenRouter does not accept, and keeps the old one", async () => {
+    const r = await call(A, "PUT", "/api/settings/ai", { api_key: "sk-or-v1-0000000000000000000000000000" });
+    expect([422, 502]).toContain(r.status);
+    expect((await call(A, "GET", "/api/settings/ai")).json.data.last4).toBe("abcd");
+  });
+  it("lists the live catalogue with capability flags", async () => {
+    const r = await call(A, "GET", "/api/ai/models");
+    expect(r.status).toBe(200);
+    expect(r.json.data.length).toBeGreaterThan(50);
+    expect(r.json.data[0]).toHaveProperty("tools");
+  });
+  it("validates model settings: unknown agent, unknown model, bad params", async () => {
+    expect((await call(A, "PUT", "/api/ai/agents/nope/model", { model: "a/b" })).status).toBe(404);
+    expect((await call(A, "PUT", "/api/ai/agents/default/model", { model: "not/a-real-model-xyz" })).status).toBe(422);
+    expect((await call(A, "PUT", "/api/ai/agents/default/model", { model: "a/b", temperature: 5 })).status).toBe(422);
+    expect((await call(A, "DELETE", "/api/ai/agents/default/model")).status).toBe(404);
+  });
+  it("saves a real catalogue model for an agent and resets it", async () => {
+    const id = (await call(A, "GET", "/api/ai/models")).json.data[0].id;
+    const put = await call(A, "PUT", "/api/ai/agents/page_build/model", { model: id, fallback_model: id, max_retries: 1 });
+    expect(put.status).toBe(200);
+    expect(put.json.data).toMatchObject({ scope: "page_build", model: id, max_retries: 1 });
+    expect((await call(A, "DELETE", "/api/ai/agents/page_build/model")).status).toBe(200);
+  });
+  it("usage endpoint returns only the caller's rows", async () => {
+    const a = await call(A, "GET", "/api/ai/usage");
+    expect(a.json.data.summary.length).toBeGreaterThan(0);
+    expect((await call(B, "GET", "/api/ai/usage")).json.data.summary).toEqual([]);
+  });
+});
+
+describe("Phase 2: test prompt route", () => {
+  it("requires auth and same-origin", async () => {
+    expect((await call(null, "POST", "/api/ai/test")).status).toBe(401);
+    expect((await call(A, "POST", "/api/ai/test", undefined, { origin: false })).status).toBe(403);
+  });
+  it("returns a clear error when no key or model is configured", async () => {
+    const r = await call(B, "POST", "/api/ai/test");
+    expect([404]).toContain(r.status);
+    expect(["no_key", "no_model"]).toContain(r.json.error.code);
+  });
+});
