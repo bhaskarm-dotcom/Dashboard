@@ -1,4 +1,5 @@
 "use client";
+import { parseQuestions } from "@/lib/review-questions";
 import { FigmaNote } from "@/components/figma-note";
 import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
@@ -19,12 +20,13 @@ type Run = { id: string; status: string; output: string | null; error_code: stri
 type Extract = { extractedAt: string; truncated: boolean; pages: number; sections: number; text: number; images: number; colors: number; fonts: string[]; uncertainties: number };
 type Event_ = { id: number; message: string; created_at: string };
 
-export function ProjectDetail({ project, files, events, lastRun, extract }: { project: Project; files: File_[]; events: Event_[]; lastRun: Run | null; extract: Extract | null }) {
+export function ProjectDetail({ project, files, events, lastRun, extract, note = "" }: { project: Project; files: File_[]; events: Event_[]; lastRun: Run | null; extract: Extract | null; note?: string }) {
   const router = useRouter();
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [running, setRunning] = useState(false);
   const [extracting, setExtracting] = useState(false);
+  const [reply, setReply] = useState(note);
   const [over, setOver] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
 
@@ -74,8 +76,15 @@ export function ProjectDetail({ project, files, events, lastRun, extract }: { pr
     }
   }
 
+  async function saveAnswers() {
+    if (!lastRun || !questions.length) return;
+    const r = await api<{ answered: string[]; defaults: string[]; method: string }>(`/api/projects/${project.id}/answers`, { method: "PUT", json: { runId: lastRun.id, note: reply } });
+    if (reply.trim()) toast.info(r.answered.length ? `Matched your reply to ${r.answered.join(", ")}.${r.defaults.length ? ` Defaults used for ${r.defaults.join(", ")}.` : ""}` : "Could not match your reply to a question, so the defaults are used. Start lines with Q-01, Q-02 to be exact.");
+  }
+
   async function decide(approved: boolean) {
     try {
+      if (approved) await saveAnswers();
       await api(`/api/projects/${project.id}/gates/design_review`, { json: { approved } });
       toast.success(approved ? "Design review approved" : "Sent back");
       router.refresh();
@@ -115,6 +124,8 @@ export function ProjectDetail({ project, files, events, lastRun, extract }: { pr
       toast.error(err instanceof Error ? err.message : "Could not remove file");
     }
   }
+
+  const questions = lastRun?.status === "succeeded" ? parseQuestions(lastRun.output) : [];
 
   return (
     <div className="space-y-6">
@@ -223,10 +234,18 @@ export function ProjectDetail({ project, files, events, lastRun, extract }: { pr
                 : lastRun.output && <pre className="max-h-[32rem] overflow-auto whitespace-pre-wrap rounded-md border p-3 text-sm">{lastRun.output}</pre>
             )}
           </div>
+          {questions.length > 0 && (
+            <div className="space-y-1.5 rounded-md border p-3">
+              <Label htmlFor="reply" className="text-sm font-medium">Your answers to the questions above ({questions.map((q) => q.id).join(", ")})</Label>
+              <Textarea id="reply" rows={5} maxLength={8000} value={reply} onChange={(e) => setReply(e.target.value)}
+                placeholder={"Write all your answers here, for example:\nQ-01: use Cormorant Infant\nQ-02: Sign In goes to our client portal\n\nAnything you leave out uses the default action."} />
+              <p className="text-xs text-muted-foreground">Saved when you approve.</p>
+            </div>
+          )}
           {project.status === "awaiting_approval" && (
             <div className="space-y-2 rounded-md border p-3">
               <p className="text-sm font-medium">3 · Your approval</p>
-              <p className="text-sm text-muted-foreground">Answer any questions in the review, then approve to continue to the build steps (not built yet).</p>
+              <p className="text-sm text-muted-foreground">Write your answers above (anything left out uses the default), then approve to continue to the build steps (not built yet).</p>
               <div className="flex gap-2">
                 <Button onClick={() => decide(true)}>Approve</Button>
                 <Button variant="outline" onClick={() => decide(false)}>Send back</Button>
