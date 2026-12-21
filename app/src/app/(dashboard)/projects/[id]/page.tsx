@@ -8,10 +8,11 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
   const { id } = await params;
   if (!/^[0-9a-f-]{36}$/i.test(id)) notFound();
   const supabase = await createClient();
-  const [project, files, events] = await Promise.all([
+  const [project, files, events, runs] = await Promise.all([
     supabase.from("projects").select("*").eq("id", id).maybeSingle(),
     supabase.from("project_files").select("*").eq("project_id", id).order("created_at", { ascending: false }),
     supabase.from("project_events").select("*").eq("project_id", id).order("created_at", { ascending: false }).limit(50),
+    supabase.from("agent_runs").select("id,status,output,error_code,created_at").eq("project_id", id).order("created_at", { ascending: false }).limit(1),
   ]);
   if (!project.data) notFound();
   return (
@@ -19,7 +20,7 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
       <Link href="/projects" className="mb-4 inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
         <ArrowLeft className="size-4" /> Projects
       </Link>
-      <ProjectDetail project={project.data} files={files.data ?? []} events={events.data ?? []} />
+      <ProjectDetail project={project.data} files={files.data ?? []} events={events.data ?? []} lastRun={runs.data?.[0] ?? null} />
     </>
   );
 }

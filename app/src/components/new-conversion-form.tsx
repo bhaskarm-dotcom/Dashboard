@@ -1,4 +1,5 @@
 "use client";
+import { FigmaNote } from "@/components/figma-note";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { FileImage, FileText, Frame, Loader2, Upload } from "lucide-react";
@@ -99,14 +100,14 @@ export function NewConversionForm() {
         <div className="space-y-1.5">
           <Label htmlFor="figma_url">Figma URL</Label>
           <Input id="figma_url" name="figma_url" type="url" placeholder="https://www.figma.com/design/…" required />
-          <p className="text-xs text-muted-foreground">Fetching from Figma needs an access token, which you add in Settings in Phase 4.</p>
+          <FigmaNote />
         </div>
       ) : (
         <div className="space-y-1.5">
           <Label htmlFor="files">{current.label}{type === "image" && "s"}</Label>
           <Input id="files" type="file" accept={current.accept} multiple={type === "image"}
             onChange={(e) => setFiles(Array.from(e.target.files ?? []))} />
-          <p className="text-xs text-muted-foreground">Max 50 MB per file. File contents are verified, not just the extension.</p>
+          <p className="text-xs text-muted-foreground">Max 200 MB per file. File contents are verified, not just the extension.</p>
         </div>
       )}
 

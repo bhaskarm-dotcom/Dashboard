@@ -1,7 +1,8 @@
 "use client";
+import { FigmaNote } from "@/components/figma-note";
 import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
-import { Download, Loader2, Trash2, Upload } from "lucide-react";
+import { Download, Loader2, Play, Trash2, Upload } from "lucide-react";
 import { toast } from "sonner";
 import { api, formatBytes, INPUT_LABEL, timeAgo } from "@/lib/client-api";
 import { uploadProjectFile } from "@/lib/upload";
@@ -14,12 +15,15 @@ import { Textarea } from "@/components/ui/textarea";
 
 type Project = { id: string; name: string; description: string | null; input_type: string; figma_url: string | null; status: string; pages_generated: number; created_at: string };
 type File_ = { id: string; file_name: string; size_bytes: number; created_at: string };
+type Run = { id: string; status: string; output: string | null; error_code: string | null; created_at: string };
 type Event_ = { id: number; message: string; created_at: string };
 
-export function ProjectDetail({ project, files, events }: { project: Project; files: File_[]; events: Event_[] }) {
+export function ProjectDetail({ project, files, events, lastRun }: { project: Project; files: File_[]; events: Event_[]; lastRun: Run | null }) {
   const router = useRouter();
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [running, setRunning] = useState(false);
+  const [over, setOver] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
 
   async function save(e: React.FormEvent<HTMLFormElement>) {
@@ -53,6 +57,19 @@ export function ProjectDetail({ project, files, events }: { project: Project; fi
     if (fileInput.current) fileInput.current.value = "";
     setUploading(false);
     router.refresh();
+  }
+
+  async function startRun() {
+    setRunning(true);
+    try {
+      await api(`/api/projects/${project.id}/runs`, { method: "POST" });
+      toast.success("Design review finished");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Run failed");
+    } finally {
+      setRunning(false);
+      router.refresh();
+    }
   }
 
   async function download(id: string) {
@@ -99,6 +116,7 @@ export function ProjectDetail({ project, files, events }: { project: Project; fi
                 <div className="space-y-1.5">
                   <Label htmlFor="figma_url">Figma URL</Label>
                   <Input id="figma_url" name="figma_url" type="url" defaultValue={project.figma_url ?? ""} required />
+                  <FigmaNote />
                 </div>
               )}
               <Button type="submit" disabled={saving}>{saving && <Loader2 className="size-4 animate-spin" />} Save changes</Button>
@@ -109,9 +127,14 @@ export function ProjectDetail({ project, files, events }: { project: Project; fi
         <Card>
           <CardHeader>
             <CardTitle className="text-base">Design files</CardTitle>
-            <CardDescription>PNG, JPG, JPEG, WebP, PDF or .fig, up to 50 MB each.</CardDescription>
+            <CardDescription>PNG, JPG, JPEG, WebP, PDF or .fig, up to 200 MB each.</CardDescription>
           </CardHeader>
-          <CardContent className="space-y-3">
+          <CardContent
+            className={`space-y-3 rounded-b-xl transition-colors ${over ? "bg-muted ring-2 ring-ring" : ""}`}
+            onDragOver={(e) => { e.preventDefault(); setOver(true); }}
+            onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setOver(false); }}
+            onDrop={(e) => { e.preventDefault(); setOver(false); void upload(e.dataTransfer.files); }}
+          >
             {files.length ? (
               <ul className="divide-y rounded-md border">
                 {files.map((f) => (
@@ -125,7 +148,7 @@ export function ProjectDetail({ project, files, events }: { project: Project; fi
                 ))}
               </ul>
             ) : (
-              <p className="rounded-md border border-dashed p-4 text-center text-sm text-muted-foreground">No files uploaded.</p>
+              <p className="rounded-md border border-dashed p-4 text-center text-sm text-muted-foreground">Drag files here, or use Upload files.</p>
             )}
             <input ref={fileInput} type="file" multiple className="sr-only" id="upload" accept=".png,.jpg,.jpeg,.webp,.pdf,.fig" onChange={(e) => upload(e.target.files)} />
             <Button variant="outline" disabled={uploading} onClick={() => fileInput.current?.click()}>
@@ -137,8 +160,24 @@ export function ProjectDetail({ project, files, events }: { project: Project; fi
 
       <Card>
         <CardHeader>
+          <CardTitle className="text-base">Conversion</CardTitle>
+          <CardDescription>Step 1: the Design Review agent reads the design and lists what it found and what it needs answered. Nothing is written to WordPress yet.</CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          <Button onClick={startRun} disabled={running}>
+            {running ? <Loader2 className="size-4 animate-spin" /> : <Play className="size-4" />} {running ? "Reviewing…" : "Start design review"}
+          </Button>
+          {lastRun && (
+            lastRun.status === "failed"
+              ? <p className="text-sm text-destructive">Last run failed ({lastRun.error_code}).</p>
+              : lastRun.output && <pre className="max-h-[32rem] overflow-auto whitespace-pre-wrap rounded-md border p-3 text-sm">{lastRun.output}</pre>
+          )}
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
           <CardTitle className="text-base">Activity</CardTitle>
-          <CardDescription>Agent runs and logs appear here once the pipeline is enabled (Phase 3).</CardDescription>
         </CardHeader>
         <CardContent>
           {events.length ? (

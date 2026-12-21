@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-export const MAX_FILE_BYTES = 50 * 1024 * 1024;
+export const MAX_FILE_BYTES = 200 * 1024 * 1024;
 export const ALLOWED_EXT = ["png", "jpg", "jpeg", "webp", "pdf", "fig"] as const;
 export type AllowedExt = (typeof ALLOWED_EXT)[number];
 

@@ -13,7 +13,7 @@ Every table has RLS enabled; policies use `(select auth.uid())`. Secrets are nev
 | `project_files` | Uploaded files | unique `storage_path`; path must be `{uid}/{project_id}/…` (enforced in RLS); size > 0 |
 | `project_events` | Append-only activity log | select + insert only for owners |
 | `project_stats` (view) | Dashboard counts | `security_invoker`, so each user sees only their own rows |
-| Storage bucket `project-files` | Private; 50 MB limit; png/jpeg/webp/pdf/zip/octet-stream | policies: first path folder = caller's uid |
+| Storage bucket `project-files` | Private; 200 MB limit; png/jpeg/webp/pdf/zip/octet-stream | policies: first path folder = caller's uid |
 
 ## Phase 2 — implemented (migration `20261217000001`)
 

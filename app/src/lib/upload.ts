@@ -7,7 +7,7 @@ export async function uploadProjectFile(projectId: string, file: File) {
   const ext = extOf(file.name);
   if (!ext) throw new Error(`${file.name}: only PNG, JPG, JPEG, WebP, PDF and .fig files are allowed`);
   if (file.size === 0) throw new Error(`${file.name}: file is empty`);
-  if (file.size > MAX_FILE_BYTES) throw new Error(`${file.name}: larger than 50 MB`);
+  if (file.size > MAX_FILE_BYTES) throw new Error(`${file.name}: larger than 200 MB`);
 
   const supabase = createClient();
   const { data } = await supabase.auth.getUser();

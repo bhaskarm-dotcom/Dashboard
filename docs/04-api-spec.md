@@ -16,7 +16,7 @@ authenticates → validates body/query with Zod → runs the DB call with the **
 | POST | `/api/projects/:id/duplicate` | | 201 copy (draft, no files) |
 | POST | `/api/projects/:id/archive` | `{ archived: boolean }` | project |
 | DELETE | `/api/projects/:id` | | 204; also removes Storage objects |
-| POST | `/api/projects/:id/files` | multipart `file` | 201 file row. Validates extension **and** magic bytes vs. allow-list (png, jpg, jpeg, webp, pdf, fig), size ≤ 50 MB |
+| POST | `/api/projects/:id/files` | multipart `file` | 201 file row. Validates extension **and** magic bytes vs. allow-list (png, jpg, jpeg, webp, pdf, fig), size ≤ 200 MB |
 | DELETE | `/api/projects/:id/files/:fileId` | | 204 |
 | GET | `/api/projects/:id/files/:fileId/url` | | short-lived signed URL |
 | GET | `/api/stats` | | counts from `project_stats` + recent projects/events |

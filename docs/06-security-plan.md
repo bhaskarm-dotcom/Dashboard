@@ -5,7 +5,7 @@
 | AuthN | Supabase Auth (email+password, email confirmation configurable); httpOnly cookie session refreshed in middleware; unauthenticated → `/login` | 1 |
 | AuthZ | RLS on every table, owner-only; API also checks the session; `profiles.role` not user-writable; admin-only routes (skills, models, tools) check role server-side | 1+ |
 | Secrets | OpenRouter key and WP credentials stored encrypted, decrypted only in workers/server; write-only in UI; masked on read; never in logs or client bundles; only `NEXT_PUBLIC_*` values (URL + publishable key) reach the browser | 1/2/5 |
-| Uploads | Allow-list by extension **and** magic bytes, size cap (50 MB; bucket also enforces), random storage names, private bucket, signed URLs ≤ 5 min | 1 |
+| Uploads | Allow-list by extension **and** magic bytes, size cap (200 MB; bucket also enforces), random storage names, private bucket, signed URLs ≤ 5 min | 1 |
 | ZIP / skill import | Reject entries with `..`, absolute paths, symlinks, > N files, > size, or compression ratio > limit; extract to a sandbox dir; scripts stored as inert files, never executed; admin approves and registers each tool | 3 |
 | SSRF | Remote URL fetching (Figma, WP, assets) only over https, DNS-resolved IP must not be private/loopback/link-local/metadata, no redirects to disallowed hosts, size/time caps. Figma URLs are matched against `figma.com` | 1 (validation), 4/5 (fetcher) |
 | Prompt injection | Design/PDF/OCR text is quoted data; model has a per-agent tool allow-list; output schema-validated; write tools need an `approvals` row created by a human action; no shell/FS/WP-admin tools | 3 |
