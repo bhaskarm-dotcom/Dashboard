@@ -24,6 +24,15 @@ Every table has RLS enabled; policies use `(select auth.uid())`. Secrets are nev
 | `model_usage` | one row per model call | append-only for users; tokens, cost, latency, attempts, fallback flag, error code only |
 | `model_usage_summary` (view) | per-model totals | `security_invoker` |
 
+## Phase 4/5a — implemented
+
+| Table | Purpose | Notes |
+|---|---|---|
+| `design_extracts` | normalised `design-data/v1` per project | owner RLS; newest row is current; capped at 8 MB |
+| `agent_runs` | one row per agent run (Design Review) | status, output, safe error code |
+| `review_notes`, `review_answers` | the user's one free-text reply and its per-question reading | owner RLS |
+| `wordpress_connections` | the WordPress site of a project (one per project, unique `project_id`) | app password + bridge secret sealed app-side (AAD `owner:wp:id`); ciphertext has no SELECT grant, read via `get_wp_connection_secret()` |
+
 ## Later phases (created by their own migrations, not before)
 
 | Phase | Tables |

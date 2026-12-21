@@ -37,6 +37,18 @@ Auth itself uses Supabase Auth (`signInWithPassword`, `signUp`, `signOut`) via t
 | DELETE | `/api/ai/agents/:agent/model` | | reset an agent to the default |
 | GET | `/api/ai/usage` | | per-model summary + last 50 calls |
 
+## Phase 3b–5a — implemented
+
+| Method | Path | Notes |
+|---|---|---|
+| POST | `/api/projects/:id/extract` | body `{ fileId? }`: uploaded `.fig`, else the Figma link (OAuth) |
+| POST | `/api/projects/:id/runs` | Agent 1 (Design Review) on the latest extract |
+| PUT | `/api/projects/:id/answers` | `{ runId, note }`: saves the reply, maps it to Q-NN |
+| POST | `/api/projects/:id/gates/design_review` | `{ approved }` |
+| GET/PUT/DELETE | `/api/projects/:id/wordpress` | one site per project; PUT tests the bridge first and replaces any existing site; secrets are write-only |
+| POST | `/api/projects/:id/wordpress/test` | re-checks the saved site |
+| GET | `/api/figma/connect`, `/api/figma/callback`; `GET/DELETE /api/settings/figma` | Figma OAuth |
+
 ## Planned (contract only, not built yet)
 
 | Phase | Routes |

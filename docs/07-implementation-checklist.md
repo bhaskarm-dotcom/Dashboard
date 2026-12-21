@@ -37,6 +37,8 @@ Rule: a phase is "done" only when its tests pass and the work is committed. Tick
 - [ ] Colour verification + text runs preserved, Agent 1 review + approval screen
 
 ## Phase 5 — WordPress
+- [x] 5a: Bridge plugin `wordpress-plugin/d2e-bridge` v0.1 (read-only: `/status`, `/globals`, `/widgets-config`; App Password + HMAC + replay window + lockout), `wordpress_connections` table, SSRF-guarded client, per-project WordPress site card on the project page
+- [ ] 5b: writes: Kit/globals, documents (dry-run, backup, apply, audit), media, rollback
 - [ ] Bridge plugin (PHP) with security controls, connection UI, version detection
 - [ ] Widget mapping engine, Kit/globals, document generation, media
 - [ ] Needs: a dev/staging WordPress with Elementor Pro for real integration tests

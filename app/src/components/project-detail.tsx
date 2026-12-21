@@ -1,5 +1,6 @@
 "use client";
 import { parseQuestions } from "@/lib/review-questions";
+import { WordPressSite, type WpSite } from "@/components/wordpress-site";
 import { FigmaNote } from "@/components/figma-note";
 import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
@@ -20,7 +21,7 @@ type Run = { id: string; status: string; output: string | null; error_code: stri
 type Extract = { extractedAt: string; truncated: boolean; pages: number; sections: number; text: number; images: number; colors: number; fonts: string[]; uncertainties: number };
 type Event_ = { id: number; message: string; created_at: string };
 
-export function ProjectDetail({ project, files, events, lastRun, extract, note = "" }: { project: Project; files: File_[]; events: Event_[]; lastRun: Run | null; extract: Extract | null; note?: string }) {
+export function ProjectDetail({ project, files, events, lastRun, extract, note = "", wpSite = null }: { project: Project; files: File_[]; events: Event_[]; lastRun: Run | null; extract: Extract | null; note?: string; wpSite?: WpSite | null }) {
   const router = useRouter();
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -254,6 +255,8 @@ export function ProjectDetail({ project, files, events, lastRun, extract, note =
           )}
         </CardContent>
       </Card>
+
+      <WordPressSite projectId={project.id} site={wpSite} />
 
       <Card>
         <CardHeader>

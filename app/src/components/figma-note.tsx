@@ -7,7 +7,7 @@ export function FigmaNote() {
         <li>Figma access: click Connect Figma in Settings, and make sure that Figma account can open the file.</li>
         <li>A backup of the design: upload a .fig file, PDF or screenshots for each page and for mobile/tablet views.</li>
         <li>Fonts and brand details: font names or files, logo files, and any brand guidelines (put these in the description).</li>
-        <li>Later, to build the site: a WordPress staging site with Elementor Pro and its login. Never use the live site.</li>
+        <li>To build the site: a WordPress staging site with Elementor Pro, connected on this project&apos;s page under WordPress site (never use the live site).</li>
       </ul>
     </div>
   );
