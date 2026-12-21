@@ -15,12 +15,13 @@ type It = { n: TreeNode; kids: It[] };
 type Group = { dir: "row" | "column"; parts: (Group | It)[]; gap: number; box: Box };
 const isGroup = (x: Group | It): x is Group => "parts" in x;
 
-const MAX_ITEMS = 3000, MAX_DEPTH = 10, MIN_GAP = 3, Y_OVERLAP = 8;
+const MAX_ITEMS = 3000, MAX_DEPTH = 10, Y_OVERLAP = 8;
 const LEGAL = /©|copyright|all rights reserved|privacy|terms|disclosure|disclaimer|form crs/i, HEADER_NAME = /^(site[\s_-]*)?(header|navbar|nav|navigation|top[\s_-]*bar)\b/i, FOOTER_NAME = /\bfooter\b/i;
 const fnv = (s: string) => { let h = 2166136261; for (const c of s) h = Math.imul(h ^ c.charCodeAt(0), 16777619); return (h >>> 0).toString(16).padStart(8, "0"); };
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\r?\n/g, "<br>");
 const px = (n: number | null | undefined, max = 2000) => (typeof n === "number" && Number.isFinite(n) ? Math.round(Math.min(max, Math.max(0, n)) * 10) / 10 : 0);
 const opaque = (h?: string | null) => (h && /^#[0-9A-F]{6}$/i.test(h) ? h.toUpperCase() : null);
+const fillOf = (h?: string | null) => (h && /^#[0-9A-F]{6}([0-9A-F]{2})?$/i.test(h) ? h.toUpperCase() : null);
 const safeKey = (s: string) => s.replace(/[^A-Za-z0-9:_-]/g, "-").slice(0, 70);
 const area = (b: Box) => b.w * b.h, right = (b: Box) => b.x + b.w, bottom = (b: Box) => b.y + b.h;
 const inside = (a: Box, b: Box) => a.x >= b.x - 2 && a.y >= b.y - 2 && right(a) <= right(b) + 2 && bottom(a) <= bottom(b) + 2;
@@ -36,8 +37,8 @@ function split(items: (Group | It)[], axis: "x" | "y"): { parts: (Group | It)[][
   let edge = hi(boxOf(s[0]));
   for (const it of s.slice(1)) {
     const b = boxOf(it);
-    // Stacked bands often overlap by a few pixels, so vertical cuts tolerate a small overlap.
-    if (lo(b) - edge >= (axis === "y" ? -Y_OVERLAP : MIN_GAP)) { gaps.push(Math.max(0, lo(b) - edge)); parts.push([it]); } else parts[parts.length - 1].push(it);
+    // Stacked bands often overlap by a few pixels, so vertical cuts tolerate a small overlap; side-by-side boxes may touch.
+    if (lo(b) - edge >= (axis === "y" ? -Y_OVERLAP : -1)) { gaps.push(Math.max(0, lo(b) - edge)); parts.push([it]); } else parts[parts.length - 1].push(it);
     edge = Math.max(edge, hi(b));
   }
   return gaps.length ? { parts, gap: Math.max(...gaps), avg: gaps.reduce((a, b) => a + b, 0) / gaps.length } : null;
@@ -47,9 +48,19 @@ function cut(items: (Group | It)[], depth = 0): Group | It {
   if (items.length === 1) return items[0];
   const y = split(items, "y"), x = split(items, "x");
   const pick = y && (!x || y.gap >= x.gap) ? { s: y, dir: "column" as const } : x ? { s: x, dir: "row" as const } : null;
-  if (!pick || depth > MAX_DEPTH) { // overlapping layers that no gap separates: keep reading order, stacked
-    const sorted = [...items].sort((a, b) => boxOf(a).y - boxOf(b).y || boxOf(a).x - boxOf(b).x);
-    return { dir: "column", parts: sorted, gap: 0, box: hull(sorted.map(boxOf)) };
+  if (!pick || depth > MAX_DEPTH) { // layers that overlap on both axes (e.g. cards overlapping a hero): rows by shared height, stacked top to bottom
+    const sorted = [...items].sort((a, b) => boxOf(a).y - boxOf(b).y || boxOf(a).x - boxOf(b).x), rows: (Group | It)[][] = [];
+    for (const it of sorted) {
+      const b = boxOf(it), seed = rows.length ? boxOf(rows[rows.length - 1][0]) : null;
+      const shared = seed ? Math.min(bottom(b), bottom(seed)) - Math.max(b.y, seed.y) : 0;
+      if (seed && shared / Math.max(b.h, seed.h, 1) >= 0.5) rows[rows.length - 1].push(it); else rows.push([it]);
+    }
+    const made: (Group | It)[] = rows.map((r) => {
+      if (r.length === 1) return r[0];
+      const row = [...r].sort((a, b) => boxOf(a).x - boxOf(b).x);
+      return { dir: "row", parts: row, gap: Math.max(0, (hull(row.map(boxOf)).w - row.reduce((a, c) => a + boxOf(c).w, 0)) / Math.max(1, row.length - 1)), box: hull(row.map(boxOf)) } as Group;
+    });
+    return made.length === 1 ? made[0] : { dir: "column", parts: made, gap: 0, box: hull(made.map(boxOf)) };
   }
   const parts = pick.s.parts.map((p) => cut(p, depth + 1));
   return { dir: pick.dir, parts, gap: pick.s.avg, box: hull(parts.map(boxOf)) };
@@ -91,7 +102,8 @@ export function planDocuments(d: DesignData): Doc[] {
       const st = t.style, big = (st.size ?? 0) >= 28, color = opaque(st.color), text = esc(t.characters.trim()), s: Record<string, Setting> = {};
       typo(s, st);
       if (st.align && /^(LEFT|CENTER|RIGHT)$/.test(st.align)) s.align = st.align.toLowerCase();
-      s._element_width = "initial"; s._element_custom_width = { unit: "px", size: px(it.n.box.w, 2000) };
+      const single = it.n.box.h <= (st.lineHeight ?? (st.size ?? 16) * 1.3) * 1.6; // one line: let it size to its text, since site fonts differ from the design
+      if (!single) { s._element_width = "initial"; s._element_custom_width = { unit: "px", size: px(it.n.box.w, 2000) }; } else s._flex_size = "none";
       if (big) { if (color) s.title_color = color; s.title = text; s.header_size = headings++ === 0 && (st.size ?? 0) >= 40 ? "h1" : (st.size ?? 0) >= 36 ? "h2" : "h3"; }
       else { if (color) s.text_color = color; s.editor = `<p>${text}</p>`; }
       return { id: id(), elType: "widget", widgetType: big ? "heading" : "text-editor", settings: s, elements: [] };
@@ -102,7 +114,7 @@ export function planDocuments(d: DesignData): Doc[] {
       const t = textById.get(label[0].id);
       if (!t || !t.characters.trim()) return null;
       buttons++; texts++;
-      const s: Record<string, Setting> = { text: t.characters.trim().replace(/\s+/g, " ") }, fill = opaque(f.fills[0]), col = opaque(t.style.color), pad = f.layout?.padding;
+      const s: Record<string, Setting> = { text: t.characters.trim().replace(/\s+/g, " "), _flex_size: "none" }, fill = fillOf(f.fills[0]), col = opaque(t.style.color), pad = f.layout?.padding;
       typo(s, t.style);
       if (fill) s.background_color = fill;
       if (col) s.button_text_color = col;
@@ -141,12 +153,17 @@ export function planDocuments(d: DesignData): Doc[] {
       const b = button(it);
       if (b) return b;
       const f = it.n, all: It[] = [...(f.children ?? []).map((c): It => ({ n: c, kids: [] })), ...it.kids];
-      const fill = opaque(f.fills[0]);
+      const fill = fillOf(f.fills[0]);
       const style: Record<string, Setting> = {};
       if (fill) { style.background_background = "classic"; style.background_color = fill; }
       if (f.radius) style.border_radius = { unit: "px", top: String(px(f.radius)), right: String(px(f.radius)), bottom: String(px(f.radius)), left: String(px(f.radius)), isLinked: true };
       if (f.stroke) { style.border_border = "solid"; style.border_width = px4(f.stroke.weight, f.stroke.weight, f.stroke.weight, f.stroke.weight); style.border_color = f.stroke.color; }
-      if (f.bgImage || f.kind === "image") { images++; style._title = `Background image placeholder: ${f.name}`.slice(0, 100); }
+      if (f.bgImage || f.kind === "image") {
+        images++; style._title = `Background image placeholder: ${f.name}`.slice(0, 100);
+        const lum = (h: string) => (0.299 * parseInt(h.slice(1, 3), 16) + 0.587 * parseInt(h.slice(3, 5), 16) + 0.114 * parseInt(h.slice(5, 7), 16)) / 255;
+        const cols = all.flatMap((c) => (c.n.kind === "text" ? [opaque(textById.get(c.n.id)?.style.color)] : [])).filter((c): c is string => !!c);
+        style.background_background = "classic"; style.background_color = cols.length && cols.filter((c) => lum(c) > 0.6).length * 2 >= cols.length ? "#303841" : "#E5E7EB"; // placeholder until the real image is placed
+      }
       if (f.kind === "rect" && !all.length) return { id: id(), elType: "container", settings: { content_width: "full", width: { unit: "px", size: px(f.box.w) }, min_height: { unit: "px", size: px(f.box.h) }, ...style }, elements: [] };
       const kids = nest(all.slice(0, MAX_ITEMS));
       if (f.layout) { // auto layout is exact: keep its direction, gap and padding
@@ -182,7 +199,7 @@ export function planDocuments(d: DesignData): Doc[] {
     const top = cut(items), parts = isGroup(top) && top.dir === "column" ? top.parts : [top];
     const elements: El[] = [], bands: Band[] = [];
     for (const p of parts) {
-      const el = isGroup(p) ? emitContainer(p.parts.map((q) => (isGroup(q) ? ({ n: { id: "g", kind: "frame", name: "group", box: q.box, fills: [], children: [] }, kids: [] } as It) : q)), p.box, {}, 0) : emitItem(p, 0);
+      const el = emitGroup(p, 0);
       if (!el) continue;
       const bx = boxOf(p), margin = Math.max(0, Math.min(bx.x - region.x, right(region) - right(bx)));
       el.settings.content_width = "boxed"; el.settings.boxed_width = { unit: "px", size: Math.max(320, Math.round(region.w - 2 * margin)) };
@@ -204,7 +221,7 @@ export function planDocuments(d: DesignData): Doc[] {
   const isFooter = (b: Band) => FOOTER_NAME.test(b.name) || (b.box.h >= 80 && LEGAL.test(b.text));
   const kinds = built.map((x) => {
     const k: ("header" | "footer" | "page")[] = x.bands.map((b, i) => (i === 0 && isHeader(b, x.p.box) ? "header" : "page"));
-    const f = x.bands.findIndex((b, i) => i === x.bands.length - 1 && isFooter(b)); // conservative: link columns above the legal band stay in the page
+    const f = x.bands.findIndex((b, i) => i > 0 && i === x.bands.length - 1 && isFooter(b)); // a page that is only one band is a page, not a footer // conservative: link columns above the legal band stay in the page
     if (f >= 0) k[f] = "footer";
     return k;
   });

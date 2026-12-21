@@ -53,6 +53,36 @@ describe("planDocuments", () => {
     const keys = (o: unknown): string[] => (o && typeof o === "object" ? Object.entries(o).flatMap(([k, v]) => [k, ...keys(v)]) : []);
     expect(all.flatMap((e) => keys(e.settings)).filter((k) => !/^[A-Za-z0-9_]{1,60}$/.test(k))).toEqual([]);
   });
+  it("lays out items that touch edge to edge as a row, not a stack", () => {
+    const item = (id: string, x: number, label: string) => ({ id, name: id, type: "FRAME", absoluteBoundingBox: bb(x, 24, 100, 60), children: [txt(`${id}t`, label, 16, x + 10, 44, 80)] });
+    const nav = planDocuments(design([item("n1", 200, "One"), item("n2", 300, "Two"), item("n3", 400, "Three")]));
+    const row = flat(nav[0].elements).find((e) => e.settings.flex_direction === "row" && e.elements.length === 3);
+    expect(row).toBeDefined();
+  });
+  it("lets one-line text size to its content and gives multi-line text a fixed width", () => {
+    const ws = flat(page0.elements).filter((e) => e.widgetType === "text-editor");
+    expect(ws.some((e) => e.settings._element_custom_width === undefined)).toBe(true);
+  });
+  it("gives an image-backed section a readable placeholder colour (dark behind light text)", () => {
+    const light = (id: string) => ({ ...txt(id, "Hero line", 40, 200, 300, 600), fills: solid(1, 1, 1) });
+    const img = { id: "bg", name: "bg", type: "RECTANGLE", absoluteBoundingBox: bb(0, 100, 1440, 600), fills: [{ type: "IMAGE", imageRef: "abcdef123456" }] };
+    const doc = planDocuments(design([img, light("l1")])).find((x) => x.kind === "page")!;
+    expect(doc.elements[0].settings.background_color).toBe("#303841");
+  });
+  it("keeps cards that overlap a hero together in one row instead of stacking each", () => {
+    const hero = rect("hero2", 0, 0, 1440, 800, solid(0.2, 0.2, 0.2));
+    const cards = [100, 520, 940].flatMap((x, i) => [rect(`k${i}`, x, 700, 400, 150, solid(1, 1, 1)), txt(`kt${i}`, `Card ${i}`, 20, x + 20, 720, 360)]);
+    const out = planDocuments(design([hero, txt("ht", "Hero", 56, 200, 200, 1000), ...cards])).find((x) => x.kind === "page")!;
+    const rowOfCards = flat(out.elements).find((e) => e.settings.flex_direction === "row" && e.elements.length === 3 && e.elements.every((c) => c.settings.background_color === "#FFFFFF"));
+    expect(rowOfCards).toBeDefined();
+  });
+  it("keeps the contents of every group (nothing is dropped between the design and the draft)", () => {
+    const hero = rect("hero3", 0, 0, 1440, 800, solid(0.2, 0.2, 0.2));
+    const cards = [100, 520, 940].flatMap((x, i) => [rect(`m${i}`, x, 700, 400, 150, solid(1, 1, 1)), txt(`mt${i}`, `Card text ${i}`, 20, x + 20, 720, 360)]);
+    const out = planDocuments(design([hero, txt("h3", "Hero", 56, 200, 200, 1000), ...cards])).find((x) => x.kind === "page")!;
+    const found = flat(out.elements).map((e) => String(e.settings.editor ?? e.settings.title ?? ""));
+    for (const t of ["Hero", "Card text 0", "Card text 1", "Card text 2"]) expect(found.some((f) => f.includes(t))).toBe(true);
+  });
   it("plans nothing from an old extract without a layer tree", () => {
     const old = { ...d, sections: d.sections.map((s) => ({ ...s, tree: undefined })) };
     expect(planDocuments(old)).toEqual([]);

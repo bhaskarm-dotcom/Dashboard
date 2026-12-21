@@ -183,10 +183,10 @@ export function WordPressSite({ projectId, site, status, hasExtract }: { project
                         <span><Badge variant="secondary">{d.kind}</Badge> {d.title} · {d.summary.sections} section(s), {d.summary.texts} text layer(s)</span>
                         <span className="flex gap-2">
                           <Button variant="outline" size="sm" disabled={!!busy} onClick={() => docCall(d.key, "preview")}>{busy === `preview:${d.key}` && <Loader2 className="size-4 animate-spin" />} Preview</Button>
-                          <Button size="sm" disabled={!!busy || !approved || !r || r.unchanged} onClick={() => docCall(d.key, "apply")}>{busy === `apply:${d.key}` && <Loader2 className="size-4 animate-spin" />} Save as draft</Button>
+                          <Button size="sm" disabled={!!busy || !approved || !r || r.unchanged || r.mode === "apply"} onClick={() => docCall(d.key, "apply")}>{busy === `apply:${d.key}` && <Loader2 className="size-4 animate-spin" />} Save as draft</Button>
                         </span>
                       </div>
-                      {r && <p className="text-muted-foreground">{r.unchanged ? "Already up to date." : r.op === "create" ? "Will create a new draft." : "Will update the existing draft."} {r.edit_url && /^https?:\/\//.test(r.edit_url) && <a className="underline" href={r.edit_url} target="_blank" rel="noreferrer">Open in Elementor</a>}</p>}
+                      {r && <p className="text-muted-foreground">{r.mode === "apply" ? (r.unchanged ? "Already up to date." : `Saved as a draft${r.backup_id ? ` (backup ${r.backup_id})` : ""}.`) : r.unchanged ? "Already up to date." : r.op === "create" ? "Will create a new draft." : "Will update the existing draft."} {r.edit_url && /^https?:\/\//.test(r.edit_url) && <a className="underline" href={r.edit_url} target="_blank" rel="noreferrer">Open in Elementor</a>}</p>}
                     </li>
                   );
                 })}

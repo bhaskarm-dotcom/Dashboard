@@ -284,6 +284,12 @@ class D2E_Routes {
 				D2E_Store::audit( 'document_apply_failed', array( 'key' => $clean['key'] ) );
 				return new WP_Error( 'd2e_save_failed', 'Elementor did not save the document.', array( 'status' => 500 ) );
 			}
+			if ( 'page' === $clean['kind'] ) { // theme page titles and sidebars would sit on top of the design; keep a template someone chose
+				$tpl = get_post_meta( $post_id, '_wp_page_template', true );
+				if ( ! $tpl || 'default' === $tpl ) {
+					update_post_meta( $post_id, '_wp_page_template', 'elementor_header_footer' );
+				}
+			}
 			self::clear_css();
 			$out['post_id']   = $post_id;
 			$out['backup_id'] = $backup_id;
