@@ -26,6 +26,14 @@ export const ERRORS: Record<string, [number, string]> = {
   no_bridge: [404, "The Design to Elementor Bridge plugin was not found. Install and activate it on the site."],
   not_json: [502, "The site did not answer like the bridge plugin."],
   too_large: [502, "The site's answer was unexpectedly large."],
+  writes_disabled: [403, "Changes are switched off on that site. In WordPress, open Settings > D2E Bridge and tick \"Allow the dashboard to change this site\"."],
+  invalid: [422, "The site rejected the proposed styles as invalid."],
+  busy: [409, "Another change is already running on that site. Try again in a minute."],
+  no_kit: [409, "That site has no active Elementor Kit."],
+  no_elementor: [409, "Elementor is not active on that site."],
+  save_failed: [500, "Elementor could not save the change. Nothing was changed."],
+  no_backup: [404, "That backup no longer exists on the site."],
+  kit_changed: [409, "The site's active Kit changed since that backup was made."],
 };
 export const errorResponse = (e: unknown): [number, string, string] => {
   const code = e instanceof BridgeError ? e.message : "unknown";
@@ -53,6 +61,15 @@ export async function loadCreds(sb: SupabaseClient, ownerId: string, id: string)
   if (!row) return null;
   const k = JSON.parse(decrypt(row.ciphertext, wpAad(ownerId, id))) as { p: string; s: string };
   return { siteUrl: row.site_url, username: row.username, appPassword: k.p, secret: k.s };
+}
+
+/** Loads the project's site and its credentials, or a ready-made error. */
+export async function projectSite(sb: SupabaseClient, ownerId: string, projectId: string) {
+  const { data: conn } = await sb.from("wordpress_connections").select("id,label,is_production").eq("project_id", projectId).maybeSingle();
+  if (!conn) return { error: [404, "no_site", "Connect a WordPress site to this project first."] as [number, string, string] };
+  const creds = await loadCreds(sb, ownerId, conn.id).catch(() => null);
+  if (!creds) return { error: [500, "server_config", "Could not read the saved credentials."] as [number, string, string] };
+  return { conn, creds };
 }
 
 export const checkConnection = async (c: Creds) => safeStatus(await bridgeGet(c, "/d2e/v1/status"));

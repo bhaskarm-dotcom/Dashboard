@@ -38,7 +38,8 @@ Rule: a phase is "done" only when its tests pass and the work is committed. Tick
 
 ## Phase 5 — WordPress
 - [x] 5a: Bridge plugin `wordpress-plugin/d2e-bridge` v0.1 (read-only: `/status`, `/globals`, `/widgets-config`; App Password + HMAC + replay window + lockout), `wordpress_connections` table, SSRF-guarded client, per-project WordPress site card on the project page
-- [ ] 5b: writes: Kit/globals, documents (dry-run, backup, apply, audit), media, rollback
+- [x] 5b-1: Kit (global colours + fonts): plugin v0.2 (`POST /kit` preview/apply, backups, audit, idempotency, write lock, writes OFF until the site admin enables them, rollback), `planKit()` proposal from design data, preview/apply/rollback UI; apply needs an approved review (+ typed site name for live sites)
+- [ ] 5b-2: documents (pages, header/footer, templates) with the same dry-run → backup → apply → audit cycle; media upload; menus; Kit extras (buttons, forms, breakpoints, logo)
 - [ ] Bridge plugin (PHP) with security controls, connection UI, version detection
 - [ ] Widget mapping engine, Kit/globals, document generation, media
 - [ ] Needs: a dev/staging WordPress with Elementor Pro for real integration tests

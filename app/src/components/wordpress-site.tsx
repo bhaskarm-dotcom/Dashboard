@@ -14,11 +14,52 @@ type Status = { wordpress?: string | null; elementor?: string | null; elementor_
 export type WpSite = { id: string; label: string; site_url: string; username: string; is_production: boolean; last_status: Status | null; last_checked_at: string | null };
 
 /** One WordPress site per project. */
-export function WordPressSite({ projectId, site }: { projectId: string; site: WpSite | null }) {
+type Change = { list: string; id: string; op: "add" | "update"; before: Record<string, unknown> | null; after: Record<string, unknown> };
+type Preview = { notes: string[]; changes: Change[]; unchanged: number; backup_id?: string | null };
+type Backup = { id: string; time: number; label: string };
+
+const describe = (c: Change) => {
+  const a = c.after as { color?: string; title?: string; typography_font_family?: string; typography_font_weight?: string; typography_font_size?: { size?: number } };
+  const what = a.color ? a.color : `${a.typography_font_family} ${a.typography_font_size?.size}px / ${a.typography_font_weight}`;
+  return `${c.op === "add" ? "Add" : "Change"} ${c.list.replace("_", " ")} "${a.title}": ${what}`;
+};
+
+export function WordPressSite({ projectId, site, status, hasExtract }: { projectId: string; site: WpSite | null; status: string; hasExtract: boolean }) {
   const router = useRouter();
   const [busy, setBusy] = useState<string | null>(null);
   const [replacing, setReplacing] = useState(false);
   const base = `/api/projects/${projectId}/wordpress`;
+  const [preview, setPreview] = useState<Preview | null>(null);
+  const [backups, setBackups] = useState<Backup[] | null>(null);
+  const [confirm, setConfirm] = useState("");
+  const approved = status === "in_progress";
+
+  async function previewKit() {
+    setBusy("preview");
+    try { setPreview(await api<Preview>(`${base}/kit`, { method: "POST", json: { mode: "preview" } })); }
+    catch (err) { toast.error((err as Error).message); }
+    setBusy(null);
+  }
+  async function applyKit() {
+    setBusy("apply");
+    try {
+      const r = await api<Preview>(`${base}/kit`, { method: "POST", json: { mode: "apply", requestId: crypto.randomUUID(), confirm: confirm || undefined } });
+      toast.success(r.changes.length ? `Applied ${r.changes.length} change(s). Backup ${r.backup_id} was made first.` : "Nothing to change: the site already matches.");
+      setPreview(null); setConfirm(""); await loadBackups();
+    } catch (err) { toast.error((err as Error).message); }
+    setBusy(null);
+  }
+  async function loadBackups() {
+    try { setBackups(await api<Backup[]>(`${base}/backups`)); } catch (err) { toast.error((err as Error).message); }
+  }
+  async function rollback(backupId: string) {
+    setBusy("rollback");
+    try {
+      await api(`${base}/rollback`, { method: "POST", json: { backupId, confirm: confirm || undefined } });
+      toast.success("Rolled back"); await loadBackups();
+    } catch (err) { toast.error((err as Error).message); }
+    setBusy(null);
+  }
 
   async function run(name: string, fn: () => Promise<unknown>, okMsg: string) {
     setBusy(name);
@@ -45,12 +86,12 @@ export function WordPressSite({ projectId, site }: { projectId: string; site: Wp
           <p className="mb-1 font-medium text-foreground">What we need from you</p>
           <ol className="list-decimal space-y-0.5 pl-4">
             <li>A <strong>staging</strong> copy of the site with Elementor and Elementor Pro active. Never use the live site.</li>
-            <li>The <strong>Design to Elementor Bridge</strong> plugin installed and activated on it (ask your admin for the plugin folder).</li>
+            <li>The <strong>Design to Elementor Bridge</strong> plugin installed and activated on it (<a className="underline" href="/d2e-bridge.zip" download>download the plugin</a>, then in WordPress: Plugins &gt; Add New &gt; Upload Plugin &gt; Activate).</li>
             <li>The <strong>site address</strong>, starting with https://.</li>
             <li>An <strong>administrator username</strong> and an <strong>Application Password</strong> for it (WordPress: Users &gt; Profile &gt; Application Passwords). This is not the normal login password and can be revoked at any time.</li>
             <li>The <strong>connection secret</strong>, shown in WordPress under Settings &gt; D2E Bridge once the plugin is active.</li>
           </ol>
-          <p className="mt-1.5">This version only reads the site&apos;s Elementor setup. It cannot change anything yet.</p>
+          <p className="mt-1.5">This version can set the site&apos;s global colours and fonts, after you preview and apply them. A backup is made first and you can roll back.</p>
         </div>
 
         {site && (
@@ -68,6 +109,42 @@ export function WordPressSite({ projectId, site }: { projectId: string; site: Wp
               <Button variant="outline" size="sm" disabled={!!busy} onClick={() => setReplacing((v) => !v)}>Change</Button>
               <Button variant="outline" size="sm" disabled={!!busy} onClick={() => run("remove", () => api(base, { method: "DELETE" }), "Site removed")}>Remove</Button>
             </div>
+          </div>
+        )}
+
+        {site && (
+          <div className="space-y-3 rounded-md border p-3">
+            <p className="text-sm font-medium">Global colours and fonts</p>
+            <p className="text-xs text-muted-foreground">Proposed from the extracted design. Nothing changes until you apply, and a backup is made first.</p>
+            <div className="flex flex-wrap gap-2">
+              <Button variant="outline" size="sm" disabled={!!busy || !hasExtract} onClick={previewKit}>{busy === "preview" && <Loader2 className="size-4 animate-spin" />} Preview changes</Button>
+              <Button variant="outline" size="sm" disabled={!!busy} onClick={loadBackups}>Show backups</Button>
+            </div>
+            {!hasExtract && <p className="text-xs text-muted-foreground">Extract the design first.</p>}
+            {preview && (
+              <div className="space-y-2 text-sm">
+                <ul className="list-disc space-y-0.5 pl-4 text-xs text-muted-foreground">{preview.notes.map((n) => <li key={n}>{n}</li>)}</ul>
+                {preview.changes.length ? (
+                  <ul className="max-h-64 space-y-0.5 overflow-auto rounded-md border p-2 text-xs">{preview.changes.map((c) => <li key={c.list + c.id}>{describe(c)}</li>)}</ul>
+                ) : <p className="text-xs text-muted-foreground">The site already matches. Nothing to change.</p>}
+                <p className="text-xs text-muted-foreground">{preview.changes.length} change(s), {preview.unchanged} already the same.</p>
+                {site.is_production && <Input aria-label="Type the site name to confirm" placeholder={`Type "${site.label}" to confirm`} value={confirm} onChange={(e) => setConfirm(e.target.value)} />}
+                <Button size="sm" disabled={!!busy || !approved || !preview.changes.length} onClick={applyKit}>{busy === "apply" && <Loader2 className="size-4 animate-spin" />} Apply to site</Button>
+                {!approved && <p className="text-xs text-muted-foreground">Approve the design review first.</p>}
+              </div>
+            )}
+            {backups && (
+              backups.length ? (
+                <ul className="divide-y rounded-md border text-xs">
+                  {backups.map((b) => (
+                    <li key={b.id} className="flex items-center justify-between gap-2 px-2 py-1.5">
+                      <span>{new Date(b.time * 1000).toLocaleString()} · {b.label}</span>
+                      <Button variant="outline" size="sm" disabled={!!busy} onClick={() => rollback(b.id)}>Roll back to this</Button>
+                    </li>
+                  ))}
+                </ul>
+              ) : <p className="text-xs text-muted-foreground">No backups yet.</p>
+            )}
           </div>
         )}
 

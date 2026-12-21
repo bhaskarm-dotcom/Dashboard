@@ -10,6 +10,11 @@ class D2E_Routes {
 		$read = array( 'methods' => 'GET', 'permission_callback' => array( 'D2E_Auth', 'check' ) );
 		register_rest_route( self::NS, '/status', $read + array( 'callback' => array( __CLASS__, 'status' ) ) );
 		register_rest_route( self::NS, '/globals', $read + array( 'callback' => array( __CLASS__, 'globals' ) ) );
+		$write = array( 'methods' => 'POST', 'permission_callback' => array( 'D2E_Auth', 'check' ) );
+		register_rest_route( self::NS, '/kit', $write + array( 'callback' => array( __CLASS__, 'kit' ) ) );
+		register_rest_route( self::NS, '/rollback/(?P<id>[a-f0-9]{16})', $write + array( 'callback' => array( __CLASS__, 'rollback' ) ) );
+		register_rest_route( self::NS, '/backups', $read + array( 'callback' => function () { return array( 'backups' => D2E_Store::backups() ); } ) );
+		register_rest_route( self::NS, '/audit', $read + array( 'callback' => function () { return array( 'audit' => array_slice( D2E_Store::audit_log(), 0, 100 ) ); } ) );
 		register_rest_route( self::NS, '/widgets-config', $read + array(
 			'callback' => array( __CLASS__, 'widgets' ),
 			'args'     => array( 'widget' => array( 'type' => 'string', 'sanitize_callback' => 'sanitize_key', 'validate_callback' => 'rest_validate_request_arg' ) ),
@@ -24,6 +29,7 @@ class D2E_Routes {
 		$theme = wp_get_theme();
 		return array(
 			'bridge'        => D2E_BRIDGE_VERSION,
+			'writes_allowed' => D2E_Store::writes_allowed(),
 			'wordpress'     => get_bloginfo( 'version' ),
 			'php'           => PHP_VERSION,
 			'site_url'      => home_url(),
@@ -90,5 +96,114 @@ class D2E_Routes {
 			$controls[ $id ] = array( 'type' => $c['type'] ?? null, 'default' => $c['default'] ?? null, 'responsive' => ! empty( $c['responsive'] ) );
 		}
 		return array( 'name' => $name, 'title' => $w->get_title(), 'controls' => $controls );
+	}
+
+	private static function kit_document() {
+		$e = self::elementor();
+		if ( ! $e ) {
+			return new WP_Error( 'd2e_no_elementor', 'Elementor is not active.', array( 'status' => 409 ) );
+		}
+		$id  = (int) get_option( 'elementor_active_kit' );
+		$doc = $id ? $e->documents->get( $id, false ) : null;
+		if ( ! $doc ) {
+			return new WP_Error( 'd2e_no_kit', 'No active Elementor Kit.', array( 'status' => 409 ) );
+		}
+		return array( $id, $doc );
+	}
+
+	private static function clear_css() {
+		$e = self::elementor();
+		if ( $e && isset( $e->files_manager ) ) {
+			$e->files_manager->clear_cache();
+		}
+	}
+
+	/** Body: { dry_run, idempotency_key, colors[], typography[] }. dry_run defaults to true: a write must be asked for. */
+	public static function kit( WP_REST_Request $request ) {
+		$body = $request->get_json_params();
+		list( $ok, $clean ) = D2E_Kit::validate( $body );
+		if ( ! $ok ) {
+			return new WP_Error( 'd2e_invalid', 'Invalid input.', array( 'status' => 422, 'errors' => $clean ) );
+		}
+		$kit = self::kit_document();
+		if ( is_wp_error( $kit ) ) {
+			return $kit;
+		}
+		list( $kit_id, $doc ) = $kit;
+		$current = get_post_meta( $kit_id, '_elementor_page_settings', true );
+		$current = is_array( $current ) ? $current : array();
+		list( $next, $changes, $same ) = D2E_Kit::merge( $current, $clean );
+		$dry = ! isset( $body['dry_run'] ) || false !== $body['dry_run'];
+		$out = array( 'dry_run' => $dry, 'kit_id' => $kit_id, 'changes' => $changes, 'unchanged' => $same );
+		if ( $dry ) {
+			D2E_Store::audit( 'kit_preview', array( 'changes' => count( $changes ) ) );
+			return $out;
+		}
+		if ( ! D2E_Store::writes_allowed() ) {
+			return new WP_Error( 'd2e_writes_disabled', 'Changes are switched off on this site. Turn them on in WordPress under Settings > D2E Bridge.', array( 'status' => 403 ) );
+		}
+		$key = isset( $body['idempotency_key'] ) ? (string) $body['idempotency_key'] : '';
+		if ( ! preg_match( '/^[A-Za-z0-9_-]{16,64}$/', $key ) ) {
+			return new WP_Error( 'd2e_invalid', 'idempotency_key is required to apply.', array( 'status' => 422 ) );
+		}
+		$prev = D2E_Store::idem_get( $key );
+		if ( $prev ) {
+			$prev['repeated'] = true;
+			return $prev;
+		}
+		if ( ! $changes ) {
+			return $out + array( 'backup_id' => null );
+		}
+		if ( ! D2E_Store::lock() ) {
+			return new WP_Error( 'd2e_busy', 'Another change is in progress.', array( 'status' => 409 ) );
+		}
+		try {
+			$backup_id = D2E_Store::backup( 'kit', $kit_id, $current, 'Before applying ' . count( $changes ) . ' global style change(s)' );
+			$saved     = $doc->save( array( 'settings' => $next ) );
+			if ( ! $saved ) {
+				D2E_Store::audit( 'kit_apply_failed', array( 'backup_id' => $backup_id ) );
+				return new WP_Error( 'd2e_save_failed', 'Elementor did not save the Kit. Nothing was changed.', array( 'status' => 500 ) );
+			}
+			self::clear_css();
+			$out['backup_id'] = $backup_id;
+			D2E_Store::audit( 'kit_applied', array( 'backup_id' => $backup_id, 'changes' => count( $changes ), 'idempotency_key' => $key ) );
+			D2E_Store::idem_set( $key, $out );
+		} finally {
+			D2E_Store::unlock();
+		}
+		return $out;
+	}
+
+	public static function rollback( WP_REST_Request $request ) {
+		if ( ! D2E_Store::writes_allowed() ) {
+			return new WP_Error( 'd2e_writes_disabled', 'Changes are switched off on this site.', array( 'status' => 403 ) );
+		}
+		$b = D2E_Store::backup_by_id( (string) $request['id'] );
+		if ( ! $b || 'kit' !== $b['kind'] ) {
+			return new WP_Error( 'd2e_no_backup', 'Backup not found.', array( 'status' => 404 ) );
+		}
+		$kit = self::kit_document();
+		if ( is_wp_error( $kit ) ) {
+			return $kit;
+		}
+		list( $kit_id, $doc ) = $kit;
+		if ( (int) $b['ref'] !== $kit_id ) {
+			return new WP_Error( 'd2e_kit_changed', 'The active Kit is not the one this backup belongs to.', array( 'status' => 409 ) );
+		}
+		if ( ! D2E_Store::lock() ) {
+			return new WP_Error( 'd2e_busy', 'Another change is in progress.', array( 'status' => 409 ) );
+		}
+		try {
+			$current   = get_post_meta( $kit_id, '_elementor_page_settings', true );
+			$before_id = D2E_Store::backup( 'kit', $kit_id, is_array( $current ) ? $current : array(), 'Before rolling back to ' . $b['id'] );
+			if ( ! $doc->save( array( 'settings' => $b['data'] ) ) ) {
+				return new WP_Error( 'd2e_save_failed', 'Elementor did not restore the Kit.', array( 'status' => 500 ) );
+			}
+			self::clear_css();
+			D2E_Store::audit( 'kit_rolled_back', array( 'restored' => $b['id'], 'undo_backup' => $before_id ) );
+		} finally {
+			D2E_Store::unlock();
+		}
+		return array( 'restored' => $b['id'], 'undo_backup_id' => $before_id );
 	}
 }

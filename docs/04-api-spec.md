@@ -47,6 +47,9 @@ Auth itself uses Supabase Auth (`signInWithPassword`, `signUp`, `signOut`) via t
 | POST | `/api/projects/:id/gates/design_review` | `{ approved }` |
 | GET/PUT/DELETE | `/api/projects/:id/wordpress` | one site per project; PUT tests the bridge first and replaces any existing site; secrets are write-only |
 | POST | `/api/projects/:id/wordpress/test` | re-checks the saved site |
+| POST | `/api/projects/:id/wordpress/kit` | `{ mode: preview\|apply, requestId?, confirm? }`; apply needs an approved review; live sites need the site name typed |
+| GET | `/api/projects/:id/wordpress/backups` | last 10 backups on the site |
+| POST | `/api/projects/:id/wordpress/rollback` | `{ backupId, confirm? }` |
 | GET | `/api/figma/connect`, `/api/figma/callback`; `GET/DELETE /api/settings/figma` | Figma OAuth |
 
 ## Planned (contract only, not built yet)

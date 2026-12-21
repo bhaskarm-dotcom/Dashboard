@@ -256,7 +256,7 @@ export function ProjectDetail({ project, files, events, lastRun, extract, note =
         </CardContent>
       </Card>
 
-      <WordPressSite projectId={project.id} site={wpSite} />
+      <WordPressSite projectId={project.id} site={wpSite} status={project.status} hasExtract={!!extract} />
 
       <Card>
         <CardHeader>

@@ -22,7 +22,15 @@ class D2E_Admin {
 				<li><strong>An Application Password</strong> for an administrator: Users &gt; Profile &gt; Application Passwords.</li>
 				<li><strong>This connection secret:</strong><br><input type="text" readonly class="large-text code" style="max-width:36em" value="<?php echo esc_attr( D2E_Auth::secret() ); ?>" onfocus="this.select()"></li>
 			</ol>
-			<p>The dashboard can read the Elementor setup of this site. Version 0.1 cannot change anything.</p>
+			<h2>Allow changes</h2>
+			<p>By default the dashboard can only <strong>read</strong> this site. Turn this on to let it apply global colours and fonts. A backup is made before every change and you can roll back from the dashboard.</p>
+			<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
+				<input type="hidden" name="action" value="d2e_writes">
+				<?php wp_nonce_field( 'd2e_writes' ); ?>
+				<label><input type="checkbox" name="allow" value="yes" <?php checked( D2E_Store::writes_allowed() ); ?>> Allow the dashboard to change this site</label>
+				<?php submit_button( 'Save', 'secondary', 'submit', false ); ?>
+			</form>
+			<h2>Connection secret</h2>
 			<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
 				<input type="hidden" name="action" value="d2e_regenerate">
 				<?php wp_nonce_field( 'd2e_regenerate' ); ?>
@@ -31,6 +39,18 @@ class D2E_Admin {
 			</form>
 		</div>
 		<?php
+	}
+
+	public static function toggle_writes() {
+		if ( ! current_user_can( 'manage_options' ) ) {
+			wp_die( esc_html__( 'Not allowed.', 'd2e-bridge' ) );
+		}
+		check_admin_referer( 'd2e_writes' );
+		$on = isset( $_POST['allow'] ) && 'yes' === $_POST['allow'];
+		update_option( D2E_Store::ALLOW, $on ? 'yes' : 'no', false );
+		D2E_Store::audit( $on ? 'writes_enabled' : 'writes_disabled', array() );
+		wp_safe_redirect( admin_url( 'options-general.php?page=d2e-bridge' ) );
+		exit;
 	}
 
 	public static function regenerate() {
