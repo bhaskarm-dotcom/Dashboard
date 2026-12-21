@@ -2,7 +2,8 @@ import type { NextRequest } from "next/server";
 import { z } from "zod";
 import { fail, guard, isUuid, ok, parse } from "@/lib/server/api";
 import { extractFromFigma, summarise } from "@/lib/server/design-extract";
-import { extractFromFig } from "@/lib/server/fig-parse";
+import { extractFromFig, readFigImages } from "@/lib/server/fig-parse";
+import { figmaImageGetter, storeAssets } from "@/lib/server/assets";
 import { getFigmaToken } from "@/lib/server/figma";
 import { designDataSchema } from "@/lib/validation/design";
 
@@ -36,6 +37,11 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   const body = req.headers.get("content-length") === "0" ? { value: {} } : await parse(req, z.object({ fileId: z.string().uuid().optional() }));
   if ("res" in body) return body.res;
 
+  const dir = `${user.id}/${id}/assets`;
+  const put = async (path: string, bytes: Uint8Array, mime: string) => {
+    const { error } = await sb.storage.from("project-files").upload(path, bytes, { contentType: mime, upsert: false });
+    return !error || /already exists|Duplicate/i.test(error.message); // re-extract keeps the earlier copy
+  };
   let data;
   try {
     if (body.value.fileId) {
@@ -44,12 +50,17 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       if (!/\.fig$/i.test(file.file_name)) return fail(422, "not_a_fig", "Only .fig files can be read so far. PDF and image files are not supported yet.");
       const dl = await sb.storage.from("project-files").download(file.storage_path);
       if (dl.error || !dl.data) throw new Error("download_failed");
-      data = extractFromFig(new Uint8Array(await dl.data.arrayBuffer()), { fileName: file.file_name });
+      const zip = new Uint8Array(await dl.data.arrayBuffer());
+      data = extractFromFig(zip, { fileName: file.file_name });
+      const imgs = readFigImages(zip, new Set(data.assets.flatMap((a) => (a.imageRef ? [a.imageRef] : []))));
+      data = await storeAssets(data, { get: async (r) => imgs.get(r) ?? null, put, dir });
     } else {
       if (!project.figma_url) return fail(422, "no_figma_url", "This project has no Figma link. Upload a .fig file and extract from it instead.");
       const token = await getFigmaToken(sb, user.id).catch(() => null);
       if (!token) return fail(409, "figma_not_connected", "Connect Figma in Settings first, or extract from an uploaded .fig file");
       data = await extractFromFigma(project.figma_url, token);
+      const get = await figmaImageGetter(data.meta.fileKey, token).catch(() => async () => null);
+      data = await storeAssets(data, { get, put, dir });
     }
   } catch (e) {
     const code = e instanceof Error ? e.message : "unknown";

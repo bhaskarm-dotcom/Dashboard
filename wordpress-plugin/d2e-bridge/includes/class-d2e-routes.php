@@ -12,6 +12,7 @@ class D2E_Routes {
 		register_rest_route( self::NS, '/globals', $read + array( 'callback' => array( __CLASS__, 'globals' ) ) );
 		$write = array( 'methods' => 'POST', 'permission_callback' => array( 'D2E_Auth', 'check' ) );
 		register_rest_route( self::NS, '/kit', $write + array( 'callback' => array( __CLASS__, 'kit' ) ) );
+		register_rest_route( self::NS, '/document', $write + array( 'callback' => array( __CLASS__, 'document' ) ) );
 		register_rest_route( self::NS, '/rollback/(?P<id>[a-f0-9]{16})', $write + array( 'callback' => array( __CLASS__, 'rollback' ) ) );
 		register_rest_route( self::NS, '/backups', $read + array( 'callback' => function () { return array( 'backups' => D2E_Store::backups() ); } ) );
 		register_rest_route( self::NS, '/audit', $read + array( 'callback' => function () { return array( 'audit' => array_slice( D2E_Store::audit_log(), 0, 100 ) ); } ) );
@@ -179,8 +180,11 @@ class D2E_Routes {
 			return new WP_Error( 'd2e_writes_disabled', 'Changes are switched off on this site.', array( 'status' => 403 ) );
 		}
 		$b = D2E_Store::backup_by_id( (string) $request['id'] );
-		if ( ! $b || 'kit' !== $b['kind'] ) {
+		if ( ! $b || ! in_array( $b['kind'], array( 'kit', 'doc' ), true ) ) {
 			return new WP_Error( 'd2e_no_backup', 'Backup not found.', array( 'status' => 404 ) );
+		}
+		if ( 'doc' === $b['kind'] ) {
+			return self::rollback_document( $b );
 		}
 		$kit = self::kit_document();
 		if ( is_wp_error( $kit ) ) {
@@ -205,5 +209,120 @@ class D2E_Routes {
 			D2E_Store::unlock();
 		}
 		return array( 'restored' => $b['id'], 'undo_backup_id' => $before_id );
+	}
+
+	private static function find_document( $key ) {
+		$ids = get_posts( array( 'post_type' => 'any', 'post_status' => 'any', 'meta_key' => '_d2e_key', 'meta_value' => $key, 'numberposts' => 1, 'fields' => 'ids' ) );
+		return $ids ? (int) $ids[0] : 0;
+	}
+
+	private static function doc_state( $post_id ) {
+		$raw = get_post_meta( $post_id, '_elementor_data', true );
+		return array( 'elementor_data' => is_string( $raw ) ? $raw : '', 'title' => get_the_title( $post_id ) );
+	}
+
+	/**
+	 * Header, footer or page. Body: { dry_run, idempotency_key, kind, key, title, elements[] }.
+	 * Always saved as a draft: it changes nothing visitors see until someone publishes it in WordPress.
+	 */
+	public static function document( WP_REST_Request $request ) {
+		$body = $request->get_json_params();
+		list( $ok, $clean ) = D2E_Doc::validate( $body, 'wp_kses_post' );
+		if ( ! $ok ) {
+			return new WP_Error( 'd2e_invalid', 'Invalid input.', array( 'status' => 422, 'errors' => $clean ) );
+		}
+		$e = self::elementor();
+		if ( ! $e ) {
+			return new WP_Error( 'd2e_no_elementor', 'Elementor is not active.', array( 'status' => 409 ) );
+		}
+		if ( 'page' !== $clean['kind'] && ! defined( 'ELEMENTOR_PRO_VERSION' ) ) {
+			return new WP_Error( 'd2e_needs_pro', 'Headers and footers need Elementor Pro.', array( 'status' => 409 ) );
+		}
+		$post_id = self::find_document( $clean['key'] );
+		$same    = $post_id && json_decode( self::doc_state( $post_id )['elementor_data'], true ) == $clean['elements']; // loose: Elementor stores numbers as strings
+		$dry     = ! isset( $body['dry_run'] ) || false !== $body['dry_run'];
+		$out     = array( 'dry_run' => $dry, 'kind' => $clean['kind'], 'title' => $clean['title'], 'op' => $post_id ? 'update' : 'create', 'post_id' => $post_id ?: null, 'unchanged' => (bool) $same, 'elements' => count( $clean['elements'] ) );
+		if ( $dry ) {
+			D2E_Store::audit( 'document_preview', array( 'key' => $clean['key'], 'op' => $out['op'] ) );
+			return $out;
+		}
+		if ( ! D2E_Store::writes_allowed() ) {
+			return new WP_Error( 'd2e_writes_disabled', 'Changes are switched off on this site. Turn them on in WordPress under Settings > D2E Bridge.', array( 'status' => 403 ) );
+		}
+		$key = isset( $body['idempotency_key'] ) ? (string) $body['idempotency_key'] : '';
+		if ( ! preg_match( '/^[A-Za-z0-9_-]{16,64}$/', $key ) ) {
+			return new WP_Error( 'd2e_invalid', 'idempotency_key is required to apply.', array( 'status' => 422 ) );
+		}
+		$prev = D2E_Store::idem_get( $key );
+		if ( $prev ) {
+			$prev['repeated'] = true;
+			return $prev;
+		}
+		if ( $same ) {
+			return $out + array( 'backup_id' => null, 'edit_url' => admin_url( 'post.php?post=' . $post_id . '&action=elementor' ) );
+		}
+		if ( ! D2E_Store::lock() ) {
+			return new WP_Error( 'd2e_busy', 'Another change is in progress.', array( 'status' => 409 ) );
+		}
+		try {
+			if ( $post_id ) {
+				$backup_id = D2E_Store::backup( 'doc', $post_id, self::doc_state( $post_id ), 'Before updating "' . $clean['title'] . '"' );
+				$doc       = $e->documents->get( $post_id, false );
+				if ( $doc ) {
+					wp_update_post( array( 'ID' => $post_id, 'post_title' => $clean['title'] ) );
+				}
+			} else {
+				$type = array( 'page' => 'wp-page', 'header' => 'header', 'footer' => 'footer' )[ $clean['kind'] ];
+				$doc  = $e->documents->create( $type, array( 'post_title' => $clean['title'], 'post_status' => 'draft' ) );
+				if ( $doc && $doc->get_main_id() ) {
+					$post_id = (int) $doc->get_main_id();
+					update_post_meta( $post_id, '_d2e_key', $clean['key'] );
+					$backup_id = D2E_Store::backup( 'doc', $post_id, array( 'created' => true ), 'Created "' . $clean['title'] . '"' );
+				}
+			}
+			if ( ! $doc || ! $post_id || ! $doc->save( array( 'elements' => $clean['elements'] ) ) ) {
+				D2E_Store::audit( 'document_apply_failed', array( 'key' => $clean['key'] ) );
+				return new WP_Error( 'd2e_save_failed', 'Elementor did not save the document.', array( 'status' => 500 ) );
+			}
+			self::clear_css();
+			$out['post_id']   = $post_id;
+			$out['backup_id'] = $backup_id;
+			$out['edit_url']  = admin_url( 'post.php?post=' . $post_id . '&action=elementor' );
+			$out['status']    = get_post_status( $post_id );
+			D2E_Store::audit( 'document_applied', array( 'key' => $clean['key'], 'post_id' => $post_id, 'backup_id' => $backup_id, 'idempotency_key' => $key ) );
+			D2E_Store::idem_set( $key, $out );
+		} finally {
+			D2E_Store::unlock();
+		}
+		return $out;
+	}
+
+	private static function rollback_document( $b ) {
+		$post_id = (int) $b['ref'];
+		$e       = self::elementor();
+		if ( ! $e || ! get_post( $post_id ) ) {
+			return new WP_Error( 'd2e_doc_gone', 'The page or template no longer exists.', array( 'status' => 404 ) );
+		}
+		if ( ! D2E_Store::lock() ) {
+			return new WP_Error( 'd2e_busy', 'Another change is in progress.', array( 'status' => 409 ) );
+		}
+		try {
+			$undo = D2E_Store::backup( 'doc', $post_id, self::doc_state( $post_id ), 'Before rolling back to ' . $b['id'] );
+			if ( ! empty( $b['data']['created'] ) ) {
+				wp_trash_post( $post_id ); // it did not exist before this change; trashing is recoverable from the WordPress trash
+			} else {
+				$doc = $e->documents->get( $post_id, false );
+				$els = json_decode( (string) $b['data']['elementor_data'], true );
+				if ( ! $doc || ! $doc->save( array( 'elements' => is_array( $els ) ? $els : array() ) ) ) {
+					return new WP_Error( 'd2e_save_failed', 'Elementor did not restore the document.', array( 'status' => 500 ) );
+				}
+				wp_update_post( array( 'ID' => $post_id, 'post_title' => (string) $b['data']['title'] ) );
+			}
+			self::clear_css();
+			D2E_Store::audit( 'document_rolled_back', array( 'restored' => $b['id'], 'post_id' => $post_id, 'undo_backup' => $undo ) );
+		} finally {
+			D2E_Store::unlock();
+		}
+		return array( 'restored' => $b['id'], 'undo_backup_id' => $undo );
 	}
 }

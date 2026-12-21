@@ -60,8 +60,10 @@ function toApi(n: any, kids: Map<string, any[]>, ox: number, oy: number, depth: 
     absoluteBoundingBox: { x, y, width: n.size?.x ?? 0, height: n.size?.y ?? 0 },
     fills: paints(n.fillPaints), strokes: paints(n.strokePaints),
   };
+  if (typeof n.cornerRadius === "number") out.cornerRadius = n.cornerRadius;
+  if (typeof n.strokeWeight === "number") out.strokeWeight = n.strokeWeight;
   if (n.stackMode && n.stackMode !== "NONE") {
-    Object.assign(out, { layoutMode: n.stackMode, itemSpacing: n.stackSpacing, paddingLeft: n.stackHorizontalPadding, paddingTop: n.stackVerticalPadding, paddingRight: n.stackPaddingRight ?? n.stackHorizontalPadding, paddingBottom: n.stackPaddingBottom ?? n.stackVerticalPadding });
+    Object.assign(out, { primaryAxisAlignItems: n.stackPrimaryAlignItems, counterAxisAlignItems: n.stackCounterAlignItems, layoutMode: n.stackMode, itemSpacing: n.stackSpacing, paddingLeft: n.stackHorizontalPadding, paddingTop: n.stackVerticalPadding, paddingRight: n.stackPaddingRight ?? n.stackHorizontalPadding, paddingBottom: n.stackPaddingBottom ?? n.stackVerticalPadding });
   }
   if (type === "TEXT") {
     const lh = n.lineHeight, ls = n.letterSpacing;
@@ -111,4 +113,14 @@ export function extractFromFig(zip: Uint8Array, opts: { fileName: string; now?: 
   if (!images.size) unc("images_not_included", "This .fig was uploaded without its images (large files are slimmed to design data). Image files must come from Figma or a re-upload");
   else d.assets.forEach((a) => { if (a.kind === "image" && a.imageRef && !images.has(a.imageRef)) unc("image_missing", `Image ${a.imageRef.slice(0, 8)} used by "${a.name}" is not inside the file`); });
   return d;
+}
+
+/** Image files inside a .fig (named by hash). A slimmed upload has none; the caller then reports them missing. */
+export function readFigImages(zip: Uint8Array, refs: Set<string>): Map<string, Uint8Array> {
+  const out = new Map<string, Uint8Array>();
+  try {
+    const files = unzipSync(zip, { filter: (f) => f.name.startsWith("images/") && refs.has(f.name.slice(7)) && f.originalSize <= 20 * 1024 * 1024 });
+    for (const [name, bytes] of Object.entries(files)) out.set(name.slice(7), bytes);
+  } catch { /* not readable: no images */ }
+  return out;
 }

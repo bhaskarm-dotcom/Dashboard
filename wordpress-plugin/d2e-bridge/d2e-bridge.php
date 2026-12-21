@@ -1,8 +1,8 @@
 <?php
 /**
  * Plugin Name: Design to Elementor Bridge
- * Description: Lets the Design to Elementor dashboard read this site's Elementor setup over a signed REST API. Reads the Elementor setup and, only when the site administrator allows it, applies global colours and fonts with a backup first.
- * Version:     0.2.0
+ * Description: Lets the Design to Elementor dashboard read this site's Elementor setup over a signed REST API. Reads the Elementor setup and, only when the site administrator allows it, applies global colours and fonts, and creates draft pages, headers and footers, with a backup first.
+ * Version:     0.3.0
  * Requires PHP: 7.4
  * License:     GPL-2.0-or-later
  */
@@ -10,10 +10,11 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'D2E_BRIDGE_VERSION', '0.2.0' );
+define( 'D2E_BRIDGE_VERSION', '0.3.0' );
 require_once __DIR__ . '/includes/class-d2e-signature.php';
 require_once __DIR__ . '/includes/class-d2e-auth.php';
 require_once __DIR__ . '/includes/class-d2e-kit.php';
+require_once __DIR__ . '/includes/class-d2e-doc.php';
 require_once __DIR__ . '/includes/class-d2e-store.php';
 require_once __DIR__ . '/includes/class-d2e-routes.php';
 require_once __DIR__ . '/includes/class-d2e-admin.php';

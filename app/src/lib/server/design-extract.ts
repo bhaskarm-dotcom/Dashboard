@@ -1,7 +1,8 @@
-import type { DesignData } from "@/lib/validation/design";
+import type { DesignData, TreeNode } from "@/lib/validation/design";
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- Figma JSON is untrusted; every field is type-checked below */
 const MAX_NODES = 60_000;
+const MAX_TREE_NODES = 30_000; // emitted layers across the whole design; vectors inside icons are merged first
 const MAX_VECTOR_ASSETS = 300; // icon libraries can hold tens of thousands of vector pieces
 const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
 const hex = (c: any, opacity = 1): string | null => {
@@ -14,6 +15,47 @@ const solid = (fills: any): { hex: string; bound: boolean }[] =>
   (Array.isArray(fills) ? fills : []).filter((f) => f?.type === "SOLID" && f.visible !== false)
     .flatMap((f) => { const x = hex(f.color, num(f.opacity) ?? 1); return x ? [{ hex: x, bound: !!f.boundVariables?.color }] : []; });
 const box = (n: any) => ({ x: num(n?.absoluteBoundingBox?.x) ?? 0, y: num(n?.absoluteBoundingBox?.y) ?? 0, w: num(n?.absoluteBoundingBox?.width) ?? 0, h: num(n?.absoluteBoundingBox?.height) ?? 0 });
+const VECTORISH = new Set(["VECTOR", "BOOLEAN_OPERATION", "STAR", "POLYGON", "LINE", "ELLIPSE"]);
+const r1 = (v: number) => Math.round(v * 10) / 10;
+const rbox = (n: any) => { const b = box(n); return { x: r1(b.x), y: r1(b.y), w: r1(b.w), h: r1(b.h) }; };
+const union = (a: TreeNode["box"], b: TreeNode["box"]) => { const x = Math.min(a.x, b.x), y = Math.min(a.y, b.y); return { x, y, w: r1(Math.max(a.x + a.w, b.x + b.w) - x), h: r1(Math.max(a.y + a.h, b.y + b.h) - y) }; };
+const align = (v: unknown) => (typeof v === "string" ? (/SPACE/.test(v) ? "SPACE_BETWEEN" : v) : null);
+
+/** Layer tree of one section. Icons (frames holding only vector shapes) collapse to one leaf; empty, unfilled layers are dropped. */
+function treeOf(n: any, left: { n: number }, counts: { gradient: number; video: number }): TreeNode | null {
+  if (!n || n.visible === false || left.n <= 0) return null;
+  const id = String(n.id), name = String(n.name ?? ""), b = rbox(n);
+  if (VECTORISH.has(n.type)) return { id, kind: "vector", name, box: b, fills: solid(n.fills).map((c) => c.hex) };
+  left.n--;
+  if (n.type === "TEXT") return { id, kind: "text", name, box: b, fills: solid(n.fills).map((c) => c.hex) };
+  for (const f of Array.isArray(n.fills) ? n.fills : []) { if (f?.visible === false) continue; if (typeof f?.type === "string" && f.type.startsWith("GRADIENT")) counts.gradient++; if (f?.type === "VIDEO") counts.video++; }
+  let kids = (Array.isArray(n.children) ? n.children : []).map((c: any) => treeOf(c, left, counts)).filter(Boolean) as TreeNode[];
+  const fills = solid(n.fills).map((c) => c.hex), strokeColor = solid(n.strokes)[0]?.hex, weight = num(n.strokeWeight) ?? 0;
+  const image = (Array.isArray(n.fills) ? n.fills : []).some((f: any) => f?.type === "IMAGE" && f.visible !== false);
+  if (kids.length > 1 && kids.every((k) => k.kind === "vector")) kids = [{ ...kids[0], id: kids[0].id, name, box: kids.map((k) => k.box).reduce(union), fills: [] }];
+  if (kids.length === 1 && kids[0].kind === "vector" && !fills.length && !strokeColor && !image) return { ...kids[0], name, box: b };
+  const node: TreeNode = { id, kind: "frame", name, box: b, fills };
+  if (n.layoutMode === "HORIZONTAL" || n.layoutMode === "VERTICAL") {
+    const pad = [n.paddingTop, n.paddingRight, n.paddingBottom, n.paddingLeft];
+    node.layout = { mode: n.layoutMode, gap: num(n.itemSpacing), padding: pad.every((v) => num(v) !== null) ? (pad as [number, number, number, number]) : null, primary: align(n.primaryAxisAlignItems), counter: align(n.counterAxisAlignItems) };
+  }
+  const radius = num(n.cornerRadius); if (radius) node.radius = radius;
+  if (strokeColor && weight > 0) node.stroke = { color: strokeColor, weight };
+  if (image) { if (kids.length) node.bgImage = id; else return { ...node, kind: "image" }; }
+  if (!kids.length) return fills.length || node.stroke ? { ...node, kind: "rect" } : null;
+  node.children = kids;
+  return node;
+}
+
+/** Frame width decides the breakpoint (Elementor: mobile <=767, tablet <=1024). */
+export const breakpointOf = (w: number): "desktop" | "tablet" | "mobile" => (w <= 480 ? "mobile" : w <= 1024 ? "tablet" : "desktop");
+const baseName = (s: string) => s.toLowerCase().replace(/\b(mobile|tablet|desktop|ipad|iphone|phone|\d{3,4}\s*(px)?)\b/g, "").replace(/[^a-z0-9]+/g, " ").trim();
+/** "State=Hover, Size=L" -> { State: "Hover", Size: "L" }; null when the name is not a variant name. */
+const variantProps = (name: string): Record<string, string> | null => {
+  const parts = name.split(",").map((p) => p.split("=").map((x) => x.trim()));
+  return parts.length && parts.every((p) => p.length === 2 && p[0] && p[1]) ? Object.fromEntries(parts) : null;
+};
+const STATE_KEY = /^(state|status|hover|interaction|variant)$/i;
 const bump = <K>(m: Map<K, number>, k: K) => m.set(k, (m.get(k) ?? 0) + 1);
 
 /** Contiguous character ranges whose style differs from the layer's base style (accent words, bold tails). */
@@ -41,16 +83,17 @@ export function normaliseFigma(roots: any[], meta: { fileKey: string; fileName: 
     schema: "design-data/v1",
     meta: { fileKey: meta.fileKey, fileName: meta.fileName, extractedAt: (meta.now ?? new Date()).toISOString(), truncated: false },
     source: { type: meta.sourceType ?? "figma_api", url: meta.url },
-    pages: [], sections: [], text: [], typography: [], colors: [], spacing: [], assets: [], uncertainties: [],
+    pages: [], sections: [], text: [], typography: [], colors: [], spacing: [], assets: [], states: [], uncertainties: [],
   };
   const unc = (code: string, message: string, nodeId: string | null) => d.uncertainties.push({ code, message, nodeId });
   const typo = new Map<string, number>(), col = new Map<string, { n: number; bound: boolean }>(), sp = new Map<number, number>();
   let seen = 0, vectors = 0;
+  const treeBudget = { n: MAX_TREE_NODES }, treeCounts = { gradient: 0, video: 0 };
   const noLayout: string[] = [];
 
   const addColors = (fills: any) => solid(fills).forEach((c) => { const e = col.get(c.hex) ?? { n: 0, bound: false }; e.n++; e.bound ||= c.bound; col.set(c.hex, e); });
 
-  function walk(n: any, sectionId: string, sec: DesignData["sections"][number] | null) {
+  function walk(n: any, sectionId: string, sec: DesignData["sections"][number] | null, parent?: any) {
     if (!n || n.visible === false) return;
     const leaf = n.type === "VECTOR" || n.type === "BOOLEAN_OPERATION" || n.type === "STAR" || n.type === "POLYGON" || n.type === "LINE" || n.type === "ELLIPSE";
     if (!leaf && ++seen > MAX_NODES) { d.meta.truncated = true; return; }
@@ -68,13 +111,18 @@ export function normaliseFigma(roots: any[], meta: { fileKey: string; fileName: 
     const imageFill = (Array.isArray(n.fills) ? n.fills : []).find((f: any) => f?.type === "IMAGE" && f.visible !== false);
     if (imageFill) d.assets.push({ id: n.id, sectionId, name: String(n.name ?? ""), kind: "image", imageRef: imageFill.imageRef ?? null, box: box(n) });
     else if (n.type === "VECTOR" || n.type === "BOOLEAN_OPERATION" || n.type === "STAR" || n.type === "POLYGON") { if (++vectors <= MAX_VECTOR_ASSETS) d.assets.push({ id: n.id, sectionId, name: String(n.name ?? ""), kind: "vector", imageRef: null, box: box(n) }); }
-    if (n.type === "INSTANCE" || n.type === "COMPONENT") { /* masters are not fetched: hover/state variants need Phase 4b */ }
-    for (const c of Array.isArray(n.children) ? n.children : []) walk(c, sectionId, sec);
+    if (n.type === "COMPONENT" && parent?.type === "COMPONENT_SET") {
+      const props = variantProps(String(n.name ?? ""));
+      const key = props && Object.keys(props).find((k) => STATE_KEY.test(k));
+      if (props && key) d.states.push({ id: String(n.id), sectionId, component: String(parent.name ?? ""), state: props[key].toLowerCase(), props });
+    }
+    for (const c of Array.isArray(n.children) ? n.children : []) walk(c, sectionId, sec, n);
   }
 
   for (const r of roots) {
     if (!r) continue;
-    const page = { id: String(r.id), name: String(r.name ?? ""), box: box(r), sectionIds: [] as string[] };
+    const pbox = box(r);
+    const page: DesignData["pages"][number] = { id: String(r.id), name: String(r.name ?? ""), box: pbox, sectionIds: [], breakpoint: breakpointOf(pbox.w) };
     d.pages.push(page);
     const kids = Array.isArray(r.children) ? r.children.filter((c: any) => c?.visible !== false) : [];
     if (!kids.length) unc("empty_page", `Frame "${page.name}" has no visible layers`, page.id);
@@ -91,8 +139,16 @@ export function normaliseFigma(roots: any[], meta: { fileKey: string; fileName: 
       if (!sec.layout.mode) noLayout.push(sec.name);
       page.sectionIds.push(sec.id); d.sections.push(sec);
       walk(k, sec.id, sec);
+      const tree = treeOf(k, treeBudget, treeCounts); if (tree) sec.tree = tree;
     }
   }
+
+  // Pair each tablet/mobile frame with the desktop frame of the same base name.
+  const desktops = new Map(d.pages.filter((p) => p.breakpoint === "desktop").map((p) => [baseName(p.name), p.id]));
+  for (const p of d.pages) if (p.breakpoint !== "desktop") p.variantOf = desktops.get(baseName(p.name)) ?? null;
+  const orphans = d.pages.filter((p) => p.breakpoint !== "desktop" && !p.variantOf).map((p) => p.name);
+  if (orphans.length) unc("responsive_unpaired", `${orphans.length} tablet/mobile frame(s) have no desktop frame with a matching name: ${orphans.slice(0, 5).map((x) => `"${x}"`).join(", ")}`, null);
+  if (d.pages.length > 0 && d.pages.every((p) => p.breakpoint === "desktop")) unc("no_responsive_frames", "Only desktop frames were found; tablet and mobile will use Elementor defaults unless you supply frames", null);
 
   d.typography = [...typo].map(([k, count]) => { const [font, size, weight] = k.split("|"); return { font, size: +size, weight: +weight, count }; }).sort((a, b) => b.count - a.count);
   d.colors = [...col].map(([hexv, e]) => ({ hex: hexv, count: e.n, verified: !e.bound })).sort((a, b) => b.count - a.count);
@@ -102,7 +158,10 @@ export function normaliseFigma(roots: any[], meta: { fileKey: string; fileName: 
   const unverified = d.colors.filter((c) => !c.verified);
   if (unverified.length) unc("colour_bound_to_variable", `${unverified.length} colour(s) come from Figma variables and could be leftovers from another brand; confirm with the user: ${unverified.slice(0, 6).map((c) => c.hex).join(", ")}`, null);
   if (d.assets.some((a) => a.kind === "image")) unc("assets_not_downloaded", "Image files are listed but not downloaded yet", null);
-  unc("no_states", "Hover/state variants, animations and mobile/tablet layouts are not extracted from the Figma API in this version", null);
+  if (!d.states.length) unc("no_states", "No hover/state variants (component sets with a State property) were found in the extracted frames; animations are not extracted", null);
+  if (treeBudget.n <= 0) { d.meta.truncated = true; unc("tree_truncated", `The layer tree was cut at ${MAX_TREE_NODES} layers; later sections have no layout detail`, null); }
+  if (treeCounts.gradient) unc("gradients_not_mapped", `${treeCounts.gradient} gradient fill(s) are not mapped yet and will be left plain`, null);
+  if (treeCounts.video) unc("video_not_mapped", `${treeCounts.video} video fill(s) are not supported`, null);
   if (d.meta.truncated) unc("truncated", `Stopped after ${MAX_NODES} layers; the design is larger`, null);
   if (!d.text.length) unc("no_text", "No text layers found", null);
   return d;

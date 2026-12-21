@@ -52,3 +52,18 @@ describe("parseFigmaUrl / extractFromFigma", () => {
     expect(d.meta.fileName).toBe("F");
   });
 });
+
+describe("responsive frames and states", () => {
+  const f = (id: string, name: string, w: number, children: unknown[] = []) => ({ id, name, type: "FRAME", absoluteBoundingBox: { x: 0, y: 0, width: w, height: 800 }, children: [{ id: id + "s", name: "Hero", type: "FRAME", children }] });
+  const set = { id: "9:0", name: "Button", type: "COMPONENT_SET", children: [
+    { id: "9:1", name: "State=Default", type: "COMPONENT" }, { id: "9:2", name: "State=Hover, Size=L", type: "COMPONENT" }, { id: "9:3", name: "Size=S", type: "COMPONENT" }] };
+  const d = normaliseFigma([f("1:1", "Home", 1440, [set]), f("2:1", "Home - Tablet", 820), f("3:1", "Home Mobile", 390), f("4:1", "About Mobile", 390)], { fileKey: "K", fileName: null, url: null });
+  it("classifies frames by width and pairs them with the desktop frame", () => {
+    expect(d.pages.map((p) => [p.breakpoint, p.variantOf ?? null])).toEqual([["desktop", null], ["tablet", "1:1"], ["mobile", "1:1"], ["mobile", null]]);
+    expect(d.uncertainties.map((u) => u.code)).toContain("responsive_unpaired");
+  });
+  it("finds state variants only on state-like properties", () => {
+    expect(d.states.map((s) => [s.component, s.state])).toEqual([["Button", "default"], ["Button", "hover"]]);
+    expect(designDataSchema.safeParse(d).success).toBe(true);
+  });
+});

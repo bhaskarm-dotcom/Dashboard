@@ -17,6 +17,8 @@ export type WpSite = { id: string; label: string; site_url: string; username: st
 type Change = { list: string; id: string; op: "add" | "update"; before: Record<string, unknown> | null; after: Record<string, unknown> };
 type Preview = { notes: string[]; changes: Change[]; unchanged: number; backup_id?: string | null };
 type Backup = { id: string; time: number; label: string };
+type PlannedDoc = { kind: "header" | "footer" | "page"; key: string; title: string; summary: { sections: number; texts: number }; notes: string[] };
+type DocResult = { mode: string; op: "create" | "update"; unchanged: boolean; elements: number; edit_url?: string; backup_id?: string | null };
 
 const describe = (c: Change) => {
   const a = c.after as { color?: string; title?: string; typography_font_family?: string; typography_font_weight?: string; typography_font_size?: { size?: number } };
@@ -33,6 +35,24 @@ export function WordPressSite({ projectId, site, status, hasExtract }: { project
   const [backups, setBackups] = useState<Backup[] | null>(null);
   const [confirm, setConfirm] = useState("");
   const approved = status === "in_progress";
+  const [docs, setDocs] = useState<PlannedDoc[] | null>(null);
+  const [docPreview, setDocPreview] = useState<Record<string, DocResult>>({});
+
+  async function planDocs() {
+    setBusy("plan");
+    try { setDocs(await api<PlannedDoc[]>(`${base}/documents`)); setDocPreview({}); }
+    catch (err) { toast.error((err as Error).message); }
+    setBusy(null);
+  }
+  async function docCall(key: string, mode: "preview" | "apply") {
+    setBusy(`${mode}:${key}`);
+    try {
+      const r = await api<DocResult>(`${base}/documents`, { method: "POST", json: { mode, key, requestId: mode === "apply" ? crypto.randomUUID() : undefined, confirm: confirm || undefined } });
+      if (mode === "apply") { toast.success(r.unchanged ? "Already up to date." : `Saved as a draft. Backup ${r.backup_id ?? "none"} was made first.`); await loadBackups(); }
+      setDocPreview((p) => ({ ...p, [key]: r }));
+    } catch (err) { toast.error((err as Error).message); }
+    setBusy(null);
+  }
 
   async function previewKit() {
     setBusy("preview");
@@ -91,7 +111,7 @@ export function WordPressSite({ projectId, site, status, hasExtract }: { project
             <li>An <strong>administrator username</strong> and an <strong>Application Password</strong> for it (WordPress: Users &gt; Profile &gt; Application Passwords). This is not the normal login password and can be revoked at any time.</li>
             <li>The <strong>connection secret</strong>, shown in WordPress under Settings &gt; D2E Bridge once the plugin is active.</li>
           </ol>
-          <p className="mt-1.5">This version can set the site&apos;s global colours and fonts, after you preview and apply them. A backup is made first and you can roll back.</p>
+          <p className="mt-1.5">This version can set the site&apos;s global colours and fonts and save pages, the header and the footer as drafts, after you preview and apply them. A backup is made first and you can roll back.</p>
         </div>
 
         {site && (
@@ -145,6 +165,35 @@ export function WordPressSite({ projectId, site, status, hasExtract }: { project
                 </ul>
               ) : <p className="text-xs text-muted-foreground">No backups yet.</p>
             )}
+          </div>
+        )}
+
+        {site && (
+          <div className="space-y-3 rounded-md border p-3">
+            <p className="text-sm font-medium">Header, footer and pages (drafts)</p>
+            <p className="text-xs text-muted-foreground">A first draft built from the design&apos;s text, colours and spacing. Everything is saved as a <strong>draft</strong>, so visitors see nothing until you publish it in WordPress. Images are not placed yet. A backup is made before any change.</p>
+            <Button variant="outline" size="sm" disabled={!!busy || !hasExtract} onClick={planDocs}>{busy === "plan" && <Loader2 className="size-4 animate-spin" />} Plan from design</Button>
+            {docs && (docs.length ? (
+              <ul className="divide-y rounded-md border text-xs">
+                {docs.map((d) => {
+                  const r = docPreview[d.key];
+                  return (
+                    <li key={d.key} className="space-y-1 px-2 py-1.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span><Badge variant="secondary">{d.kind}</Badge> {d.title} · {d.summary.sections} section(s), {d.summary.texts} text layer(s)</span>
+                        <span className="flex gap-2">
+                          <Button variant="outline" size="sm" disabled={!!busy} onClick={() => docCall(d.key, "preview")}>{busy === `preview:${d.key}` && <Loader2 className="size-4 animate-spin" />} Preview</Button>
+                          <Button size="sm" disabled={!!busy || !approved || !r || r.unchanged} onClick={() => docCall(d.key, "apply")}>{busy === `apply:${d.key}` && <Loader2 className="size-4 animate-spin" />} Save as draft</Button>
+                        </span>
+                      </div>
+                      {r && <p className="text-muted-foreground">{r.unchanged ? "Already up to date." : r.op === "create" ? "Will create a new draft." : "Will update the existing draft."} {r.edit_url && /^https?:\/\//.test(r.edit_url) && <a className="underline" href={r.edit_url} target="_blank" rel="noreferrer">Open in Elementor</a>}</p>}
+                    </li>
+                  );
+                })}
+              </ul>
+            ) : <p className="text-xs text-muted-foreground">No pages found in the extracted design.</p>)}
+            {docs?.[0] && <ul className="list-disc space-y-0.5 pl-4 text-xs text-muted-foreground">{[...new Set(docs.flatMap((d) => d.notes))].slice(0, 6).map((n) => <li key={n}>{n}</li>)}</ul>}
+            {site.is_production && docs && <Input aria-label="Type the site name to confirm" placeholder={`Type "${site.label}" to confirm`} value={confirm} onChange={(e) => setConfirm(e.target.value)} />}
           </div>
         )}
 

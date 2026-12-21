@@ -39,6 +39,8 @@ export async function DELETE(req: NextRequest, { params }: Ctx) {
   if (!isUuid(id)) return fail(404, "not_found", "Project not found");
   const { data: files } = await g.supabase.from("project_files").select("storage_path").eq("project_id", id);
   if (files?.length) await g.supabase.storage.from("project-files").remove(files.map((f) => f.storage_path));
+  const { data: assets } = await g.supabase.storage.from("project-files").list(`${g.user.id}/${id}/assets`, { limit: 1000 });
+  if (assets?.length) await g.supabase.storage.from("project-files").remove(assets.map((a) => `${g.user.id}/${id}/assets/${a.name}`));
   const { data, error } = await g.supabase.from("projects").delete().eq("id", id).select("id");
   if (error) return fail(500, "db", "Could not delete project");
   if (!data?.length) return fail(404, "not_found", "Project not found");

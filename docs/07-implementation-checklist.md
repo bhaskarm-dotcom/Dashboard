@@ -33,13 +33,16 @@ Rule: a phase is "done" only when its tests pass and the work is committed. Tick
 ## Phase 4 — Design processing
 - [x] 4a: `design-data/v1` Zod schema, Figma API extractor (`POST /api/projects/:id/extract`, user's OAuth token), stored in `design_extracts`; Agent 1 reads it; human approval gate (`/gates/design_review`)
 - [x] 4b-1: `.fig` parser (`lib/server/fig-parse.ts`: zip + kiwi + zstd/deflate, emits Figma-API-shaped nodes into the same `normaliseFigma`); verified on BeWealth.fig (1548/1548 text layers, 236 with mixed-colour runs, <1 s)
-- [ ] 4b-2: colour check (variables vs. styles vs. thumbnail), asset download from `images/`, PDF.js, image analysis, asset download, hover/state variants, mobile/tablet frames
+- [x] 4b-2a: tablet/mobile frames detected by width and paired to their desktop frame; hover/state variants read from component sets (State property). Unit-tested on fixtures only, not yet on a real .fig
+- [x] 4b-2c: layer tree per section (`sections[].tree`: frames, text, image, vector, rect with boxes, auto-layout, radius, stroke; icons collapsed). Verified on BeWealth-17-12.fig: 0.7 s, +0.5 MB, schema-valid. Finding: BeWealth pages are almost entirely absolutely positioned (884 frames, 347 horizontal auto-layout, 0 vertical), so layout must be inferred from geometry
+- [ ] 4b-2b (remaining): colour check (variables vs. styles vs. thumbnail), asset download from `images/`, PDF.js, image analysis, asset download, hover/state variants, mobile/tablet frames
 - [ ] Colour verification + text runs preserved, Agent 1 review + approval screen
 
 ## Phase 5 — WordPress
 - [x] 5a: Bridge plugin `wordpress-plugin/d2e-bridge` v0.1 (read-only: `/status`, `/globals`, `/widgets-config`; App Password + HMAC + replay window + lockout), `wordpress_connections` table, SSRF-guarded client, per-project WordPress site card on the project page
 - [x] 5b-1: Kit (global colours + fonts): plugin v0.2 (`POST /kit` preview/apply, backups, audit, idempotency, write lock, writes OFF until the site admin enables them, rollback), `planKit()` proposal from design data, preview/apply/rollback UI; apply needs an approved review (+ typed site name for live sites)
-- [ ] 5b-2: documents (pages, header/footer, templates) with the same dry-run → backup → apply → audit cycle; media upload; menus; Kit extras (buttons, forms, breakpoints, logo)
+- [x] 5b-2a: documents (header, footer, pages) as **drafts**: plugin v0.3 `POST /document` (validated element tree, widget allow-list, preview/apply, backup, audit, idempotency, rollback incl. trash-if-created), `planDocuments()` widget-mapping v1 (geometry-based: containment -> cards/bands, XY-cut -> rows/columns, auto-layout honoured, buttons detected; images/icons are sized placeholders; header/footer detected by name or position/legal text; desktop frames only). All 32 documents generated from BeWealth-17-12.fig pass the plugin's PHP validator, preview/save-as-draft UI. PHP validation + planner unit-tested; NOT yet run against a real WordPress/Elementor
+- [ ] 5b-2b (remaining): documents (pages, header/footer, templates) with the same dry-run → backup → apply → audit cycle; media upload; menus; Kit extras (buttons, forms, breakpoints, logo)
 - [ ] Bridge plugin (PHP) with security controls, connection UI, version detection
 - [ ] Widget mapping engine, Kit/globals, document generation, media
 - [ ] Needs: a dev/staging WordPress with Elementor Pro for real integration tests
