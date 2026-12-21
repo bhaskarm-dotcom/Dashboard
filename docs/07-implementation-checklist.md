@@ -31,7 +31,9 @@ Rule: a phase is "done" only when its tests pass and the work is committed. Tick
 - [ ] Needs: Redis available (local `brew install redis` or hosted)
 
 ## Phase 4 — Design processing
-- [ ] Normalised design JSON schema, Figma API + token, `.fig` parser, PDF.js, image analysis
+- [x] 4a: `design-data/v1` Zod schema, Figma API extractor (`POST /api/projects/:id/extract`, user's OAuth token), stored in `design_extracts`; Agent 1 reads it; human approval gate (`/gates/design_review`)
+- [x] 4b-1: `.fig` parser (`lib/server/fig-parse.ts`: zip + kiwi + zstd/deflate, emits Figma-API-shaped nodes into the same `normaliseFigma`); verified on BeWealth.fig (1548/1548 text layers, 236 with mixed-colour runs, <1 s)
+- [ ] 4b-2: colour check (variables vs. styles vs. thumbnail), asset download from `images/`, PDF.js, image analysis, asset download, hover/state variants, mobile/tablet frames
 - [ ] Colour verification + text runs preserved, Agent 1 review + approval screen
 
 ## Phase 5 — WordPress

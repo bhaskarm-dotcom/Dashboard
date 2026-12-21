@@ -8,7 +8,7 @@
     "start": "next start",
     "lint": "eslint",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run tests/validation.test.ts tests/ai.test.ts tests/skill-import.test.ts",
+    "test": "vitest run tests/validation.test.ts tests/ai.test.ts tests/skill-import.test.ts tests/design-extract.test.ts tests/fig-parse.test.ts",
     "test:integration": "vitest run tests/integration.test.ts"
   },
   "dependencies": {
@@ -19,6 +19,7 @@
     "clsx": "^2.1.1",
     "fflate": "^0.8.2",
     "file-type": "^22.3.0",
+    "kiwi-schema": "^0.5.0",
     "lucide-react": "^1.93.0",
     "next": "16.4.3",
     "next-themes": "^0.4.6",

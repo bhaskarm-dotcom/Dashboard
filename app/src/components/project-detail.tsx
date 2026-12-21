@@ -16,13 +16,15 @@ import { Textarea } from "@/components/ui/textarea";
 type Project = { id: string; name: string; description: string | null; input_type: string; figma_url: string | null; status: string; pages_generated: number; created_at: string };
 type File_ = { id: string; file_name: string; size_bytes: number; created_at: string };
 type Run = { id: string; status: string; output: string | null; error_code: string | null; created_at: string };
+type Extract = { extractedAt: string; truncated: boolean; pages: number; sections: number; text: number; images: number; colors: number; fonts: string[]; uncertainties: number };
 type Event_ = { id: number; message: string; created_at: string };
 
-export function ProjectDetail({ project, files, events, lastRun }: { project: Project; files: File_[]; events: Event_[]; lastRun: Run | null }) {
+export function ProjectDetail({ project, files, events, lastRun, extract }: { project: Project; files: File_[]; events: Event_[]; lastRun: Run | null; extract: Extract | null }) {
   const router = useRouter();
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [running, setRunning] = useState(false);
+  const [extracting, setExtracting] = useState(false);
   const [over, setOver] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
 
@@ -48,8 +50,8 @@ export function ProjectDetail({ project, files, events, lastRun }: { project: Pr
     setUploading(true);
     for (const file of Array.from(list)) {
       try {
-        await uploadProjectFile(project.id, file);
-        toast.success(`Uploaded ${file.name}`);
+        const r = await uploadProjectFile(project.id, file);
+        toast.success(r.slimmed ? `Uploaded ${file.name} (design data only; images were left out because of the storage size limit)` : `Uploaded ${file.name}`);
       } catch (err) {
         toast.error(err instanceof Error ? err.message : "Upload failed");
       }
@@ -57,6 +59,29 @@ export function ProjectDetail({ project, files, events, lastRun }: { project: Pr
     if (fileInput.current) fileInput.current.value = "";
     setUploading(false);
     router.refresh();
+  }
+
+  async function extractDesign(fileId?: string) {
+    setExtracting(true);
+    try {
+      await api(`/api/projects/${project.id}/extract`, { method: "POST", json: fileId ? { fileId } : {} });
+      toast.success("Design extracted");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Extraction failed");
+    } finally {
+      setExtracting(false);
+      router.refresh();
+    }
+  }
+
+  async function decide(approved: boolean) {
+    try {
+      await api(`/api/projects/${project.id}/gates/design_review`, { json: { approved } });
+      toast.success(approved ? "Design review approved" : "Sent back");
+      router.refresh();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not record the decision");
+    }
   }
 
   async function startRun() {
@@ -161,16 +186,52 @@ export function ProjectDetail({ project, files, events, lastRun }: { project: Pr
       <Card>
         <CardHeader>
           <CardTitle className="text-base">Conversion</CardTitle>
-          <CardDescription>Step 1: the Design Review agent reads the design and lists what it found and what it needs answered. Nothing is written to WordPress yet.</CardDescription>
+          <CardDescription>Step 1 reads the design from Figma. Step 2 reviews it and lists questions. Nothing is written to WordPress yet.</CardDescription>
         </CardHeader>
-        <CardContent className="space-y-3">
-          <Button onClick={startRun} disabled={running}>
-            {running ? <Loader2 className="size-4 animate-spin" /> : <Play className="size-4" />} {running ? "Reviewing…" : "Start design review"}
-          </Button>
-          {lastRun && (
-            lastRun.status === "failed"
-              ? <p className="text-sm text-destructive">Last run failed ({lastRun.error_code}).</p>
-              : lastRun.output && <pre className="max-h-[32rem] overflow-auto whitespace-pre-wrap rounded-md border p-3 text-sm">{lastRun.output}</pre>
+        <CardContent className="space-y-4">
+          <div className="space-y-2">
+            <p className="text-sm font-medium">1 · Extract design</p>
+            <div className="flex flex-wrap gap-2">
+              {project.figma_url && (
+                <Button variant="outline" onClick={() => extractDesign()} disabled={extracting}>
+                  {extracting ? <Loader2 className="size-4 animate-spin" /> : <Play className="size-4" />} {extracting ? "Reading…" : "Extract from Figma link"}
+                </Button>
+              )}
+              {files.filter((f) => /\.fig$/i.test(f.file_name)).map((f) => (
+                <Button key={f.id} variant="outline" onClick={() => extractDesign(f.id)} disabled={extracting}>
+                  {extracting ? <Loader2 className="size-4 animate-spin" /> : <Play className="size-4" />} Extract from {f.file_name}
+                </Button>
+              ))}
+            </div>
+            {!project.figma_url && !files.some((f) => /\.fig$/i.test(f.file_name)) && <p className="text-xs text-muted-foreground">Upload a .fig file or add a Figma link. PDF and image files cannot be read yet.</p>}
+            {extract && (
+              <p className="text-sm text-muted-foreground">
+                {extract.pages} page · {extract.sections} sections · {extract.text} text layers · {extract.images} images · {extract.colors} colours · fonts: {extract.fonts.join(", ") || "none"} · {extract.uncertainties} open questions
+                {extract.truncated && " · design was cut off at the size limit"} ({timeAgo(extract.extractedAt)})
+              </p>
+            )}
+          </div>
+          <div className="space-y-2">
+            <p className="text-sm font-medium">2 · Design review</p>
+            <Button onClick={startRun} disabled={running || !extract}>
+              {running ? <Loader2 className="size-4 animate-spin" /> : <Play className="size-4" />} {running ? "Reviewing…" : "Start design review"}
+            </Button>
+            {!extract && <p className="text-xs text-muted-foreground">Extract the design first.</p>}
+            {lastRun && (
+              lastRun.status === "failed"
+                ? <p className="text-sm text-destructive">Last run failed ({lastRun.error_code}).</p>
+                : lastRun.output && <pre className="max-h-[32rem] overflow-auto whitespace-pre-wrap rounded-md border p-3 text-sm">{lastRun.output}</pre>
+            )}
+          </div>
+          {project.status === "awaiting_approval" && (
+            <div className="space-y-2 rounded-md border p-3">
+              <p className="text-sm font-medium">3 · Your approval</p>
+              <p className="text-sm text-muted-foreground">Answer any questions in the review, then approve to continue to the build steps (not built yet).</p>
+              <div className="flex gap-2">
+                <Button onClick={() => decide(true)}>Approve</Button>
+                <Button variant="outline" onClick={() => decide(false)}>Send back</Button>
+              </div>
+            </div>
           )}
         </CardContent>
       </Card>
